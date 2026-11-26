@@ -1,0 +1,11 @@
+# Prometheus scrape config.
+# M0: Prometheus scrapes only itself. M7 adds the api and worker /metrics endpoints
+# (served on METRICS_PORT, see BUILD_SPEC section 9).
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ['localhost:9090']
