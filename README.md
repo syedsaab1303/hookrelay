@@ -1,0 +1,119 @@
+# HookRelay
+
+[![CI](https://github.com/syedsaab1303/hookrelay/actions/workflows/ci.yml/badge.svg)](https://github.com/syedsaab1303/hookrelay/actions/workflows/ci.yml)
+
+A multi-tenant webhook delivery platform. Producers send events to one API; HookRelay delivers
+them to each customer's endpoint with HMAC signatures, retries with backoff, a dead-letter queue
+and replay, per-endpoint rate limits and circuit breakers. PostgreSQL is the source of truth,
+Kafka carries the work, Redis schedules and throttles. An AI agent helps debug failing endpoints,
+but can only _propose_ changes that a human approves.
+
+> **Status:** milestone **M0** (skeleton and infrastructure) is done. The delivery pipeline is built
+> milestone by milestone; see [the roadmap](#roadmap). Nothing below is claimed until its test passes.
+
+## Architecture (target)
+
+```mermaid
+flowchart LR
+  P[Producer app] -->|POST /v1/events + API key| API[API service]
+  API -->|"1 txn: event + deliveries + outbox"| PG[(PostgreSQL)]
+  PG -->|poll FOR UPDATE SKIP LOCKED| OB[Outbox relay]
+  OB -->|publish key=endpoint_id| K[(Kafka deliveries.v1)]
+  K --> W["Worker: consumer group"]
+  W -->|claim lease, record attempt| PG
+  W -->|breaker + token bucket| R[(Redis)]
+  W -->|signed POST, SSRF-guarded| E[Customer endpoint]
+  W -->|"failure: ZADD due time"| R
+  R -->|"due items: Lua pop"| S[Retry scheduler]
+  S -->|re-publish| K
+  W -->|"exhausted: status dead"| DLQ[(deliveries.dlq.v1)]
+  REC[Reconciler] -->|find stuck rows| PG
+  REC -->|re-enqueue via outbox| OB
+  UI[React dashboard] -->|API key| API
+  AG[Agent runner] -->|read tools + proposals| API
+```
+
+Kafka messages are only pointers (`delivery_id`, `round`, reason). If Kafka or Redis loses data,
+the reconciler rebuilds the work from PostgreSQL.
+
+## Quickstart
+
+Requirements: Node.js 24, pnpm 12 (`npm i -g pnpm@12.20.0`), Docker with Compose v2.
+
+```bash
+cp .env.example .env              # local settings (never committed)
+docker compose up -d --wait       # Postgres, Redis, Kafka (topics created), Prometheus
+pnpm install
+pnpm migrate                      # apply SQL migrations
+pnpm dev                          # api on http://127.0.0.1:3000
+```
+
+Check it:
+
+```bash
+curl http://127.0.0.1:3000/healthz   # {"status":"ok"}
+curl http://127.0.0.1:3000/readyz    # {"status":"ok","checks":{"postgres":"ok","redis":"ok","kafka":"ok"}}
+```
+
+**Port already in use?** Another local project may hold 5432, 6379, 9094 or 9090. Change the
+`*_HOST_PORT` variables in `.env` and the matching URL (for example `REDIS_HOST_PORT=6381` and
+`REDIS_URL=redis://localhost:6381`), then run `docker compose up -d --wait` again.
+
+## Scripts
+
+| Command                      | What it does                                                 |
+| ---------------------------- | ------------------------------------------------------------ |
+| `pnpm dev`                   | api, worker and mock-receiver in watch mode (pretty logs)    |
+| `pnpm lint`                  | ESLint (type-aware) and Prettier check                       |
+| `pnpm typecheck`             | `tsc --noEmit` in every package                              |
+| `pnpm test`                  | unit tests (Jest, no Docker needed)                          |
+| `pnpm test:integration`      | migrations, then integration tests against the compose stack |
+| `pnpm build`                 | compile every package to `dist/`                             |
+| `pnpm migrate` / `:down`     | apply all pending migrations / roll back the latest one      |
+| `pnpm migrate:create <name>` | new SQL migration file in `infra/migrations`                 |
+
+`test:e2e`, `seed`, `eval`, `eval:live` and `loadtest` exist but exit with a message until their
+milestone is built.
+
+## Repository layout
+
+```
+apps/
+  api/            Fastify HTTP API (auth, ingest, admin, agent endpoints)
+  worker/         Kafka consumer, retry scheduler, outbox relay, reconciler
+  mock-receiver/  fake customer endpoint for demos and tests
+packages/
+  core/           shared: config (zod), logger (pino), db, Redis and Kafka clients
+infra/
+  migrations/     plain SQL migrations
+  kafka/          topic init script
+  prometheus/     scrape config
+docs/             decisions, learning log, interview notes, backlog
+```
+
+Tests live next to each package in `test/`: `*.test.ts` are unit tests, `*.int.test.ts` need the
+compose stack.
+
+## Roadmap
+
+| Milestone | Scope                                                               | Status |
+| --------- | ------------------------------------------------------------------- | ------ |
+| M0        | Monorepo, tooling, compose stack, schema, health checks, CI         | done   |
+| M1        | API keys + RBAC, tenant scoping, endpoints CRUD, ingest, outbox     |        |
+| M2        | Kafka worker, lease claim, Standard Webhooks signing, mock receiver |        |
+| M3        | Backoff with jitter on a Redis ZSET, DLQ, replay, reconciler        |        |
+| M4        | Rate limiter, circuit breaker, SSRF guard, secret rotation          |        |
+| M5        | React dashboard                                                     |        |
+| M6        | AI debugging agent with approvals, limits, audit trail and evals    |        |
+| M7        | Metrics, chaos scripts, load test, docs                             |        |
+
+## Documentation
+
+- [docs/DECISIONS.md](docs/DECISIONS.md): architecture decisions and trade-offs
+- [docs/LEARNING_LOG.md](docs/LEARNING_LOG.md): what was built in each milestone and why
+- [docs/BACKLOG.md](docs/BACKLOG.md): ideas deliberately left out
+- [BUILD_SPEC.md](BUILD_SPEC.md): the full specification
+
+## License
+
+[MIT](LICENSE)
