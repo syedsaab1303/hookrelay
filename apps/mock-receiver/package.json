@@ -1,0 +1,20 @@
+{
+  "name": "@hookrelay/mock-receiver",
+  "version": "0.0.0",
+  "private": true,
+  "description": "A fake customer endpoint for demos, tests and evals. Reference implementation of signature verification.",
+  "license": "MIT",
+  "type": "commonjs",
+  "main": "./dist/index.js",
+  "scripts": {
+    "dev": "tsx watch --conditions=@hookrelay/source --env-file-if-exists=../../.env src/index.ts | pino-pretty",
+    "start": "node dist/index.js",
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@hookrelay/core": "workspace:*",
+    "fastify": "5.12.8",
+    "zod": "4.6.7"
+  }
+}

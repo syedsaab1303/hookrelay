@@ -1,0 +1,48 @@
+{
+  "name": "hookrelay",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Multi-tenant webhook delivery platform: signed, reliable, observable delivery with an AI debugging agent.",
+  "license": "MIT",
+  "author": "Syed Tamzeed Ali",
+  "packageManager": "pnpm@12.20.0",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter \"./apps/*\" dev",
+    "build": "pnpm -r build",
+    "lint": "eslint . && prettier --check .",
+    "format": "prettier --write .",
+    "typecheck": "pnpm -r typecheck",
+    "test": "jest --selectProjects unit",
+    "test:integration": "node scripts/migrate.mjs up && jest --selectProjects integration --runInBand",
+    "test:e2e": "node scripts/not-yet.mjs test:e2e M2",
+    "migrate": "node scripts/migrate.mjs up",
+    "migrate:down": "node scripts/migrate.mjs down",
+    "migrate:create": "node-pg-migrate create --migrations-dir infra/migrations --migration-file-language sql",
+    "seed": "node scripts/not-yet.mjs seed M1",
+    "eval": "node scripts/not-yet.mjs eval M6",
+    "eval:live": "node scripts/not-yet.mjs eval:live M6",
+    "loadtest": "node scripts/not-yet.mjs loadtest M7"
+  },
+  "devDependencies": {
+    "@eslint-community/eslint-plugin-eslint-comments": "4.8.1",
+    "@eslint/js": "10.0.1",
+    "@jest/globals": "30.5.2",
+    "@swc/core": "1.16.22",
+    "@swc/jest": "0.2.39",
+    "@types/node": "24.19.2",
+    "eslint": "10.14.0",
+    "eslint-config-prettier": "10.1.8",
+    "globals": "17.14.0",
+    "jest": "30.5.2",
+    "node-pg-migrate": "9.0.0",
+    "pg": "8.23.1",
+    "pino-pretty": "13.2.0",
+    "prettier": "3.10.1",
+    "tsx": "4.23.15",
+    "typescript": "6.0.3",
+    "typescript-eslint": "8.72.2"
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "name": "@hookrelay/core",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Shared building blocks: config, logging, database, Redis and Kafka clients.",
+  "license": "MIT",
+  "type": "commonjs",
+  "exports": {
+    ".": {
+      "@hookrelay/source": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@confluentinc/kafka-javascript": "1.11.0",
+    "ioredis": "6.0.0",
+    "pg": "8.23.1",
+    "pino": "10.4.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/pg": "8.23.1"
+  }
+}

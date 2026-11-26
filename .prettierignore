@@ -1,0 +1,5 @@
+dist/
+coverage/
+pnpm-lock.yaml
+# The owner's spec stays exactly as written.
+BUILD_SPEC.md

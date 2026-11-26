@@ -1,0 +1,4 @@
+# Normalise line endings to LF in the repo. Shell scripts run inside Linux containers
+# and break with Windows CRLF endings ("bad interpreter: /bin/bash^M").
+* text=auto eol=lf
+*.sh text eol=lf

@@ -1,0 +1,64 @@
+// @ts-check
+
+/**
+ * One Jest config, two projects:
+ *   pnpm test              -> unit tests (*.test.ts): no Docker needed, fast
+ *   pnpm test:integration  -> integration tests (*.int.test.ts): need `docker compose up -d --wait`
+ *
+ * TypeScript is compiled by SWC (fast, no type checking). Types are checked by `pnpm typecheck`.
+ */
+
+/**
+ * Dependencies that ship only ESM. Jest runs tests as CommonJS, so these few are compiled
+ * to CommonJS by SWC at test time (everything else in node_modules is loaded untouched).
+ * - cookie: used by light-my-request, which powers Fastify's app.inject()
+ */
+const ESM_ONLY_DEPS = ['cookie'];
+
+/** @type {import('jest').Config} */
+const shared = {
+  testEnvironment: 'node',
+  roots: ['<rootDir>/apps', '<rootDir>/packages'],
+  transform: {
+    '^.+\\.ts$': [
+      '@swc/jest',
+      {
+        jsc: { parser: { syntax: 'typescript' }, target: 'es2022' },
+        module: { type: 'commonjs' },
+        sourceMaps: 'inline',
+      },
+    ],
+    '^.+\\.m?js$': [
+      '@swc/jest',
+      {
+        jsc: { parser: { syntax: 'ecmascript' }, target: 'es2022' },
+        module: { type: 'commonjs' },
+      },
+    ],
+  },
+  // Skip node_modules except the ESM-only packages above (pnpm keeps them under node_modules/.pnpm/<name>@<version>).
+  transformIgnorePatterns: [`/node_modules/(?!(\\.pnpm/)?(${ESM_ONLY_DEPS.join('|')})(@|/))`],
+  // Resolve workspace packages (e.g. @hookrelay/core) to their TypeScript source, so tests need no build.
+  testEnvironmentOptions: {
+    customExportConditions: ['node', 'node-addons', '@hookrelay/source'],
+  },
+  modulePathIgnorePatterns: ['<rootDir>/.*/dist/'],
+};
+
+/** @type {import('jest').Config} */
+module.exports = {
+  projects: [
+    {
+      ...shared,
+      displayName: 'unit',
+      testMatch: ['**/test/**/*.test.ts'],
+      testPathIgnorePatterns: ['/node_modules/', '\\.int\\.test\\.ts$'],
+    },
+    {
+      ...shared,
+      displayName: 'integration',
+      testMatch: ['**/test/**/*.int.test.ts'],
+      setupFiles: ['<rootDir>/scripts/jest-load-env.js'],
+    },
+  ],
+};

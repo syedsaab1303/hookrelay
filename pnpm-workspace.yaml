@@ -1,0 +1,14 @@
+packages:
+  - apps/*
+  - packages/*
+
+# pnpm 11+ blocks dependency install scripts unless they are allowed here.
+# Only packages that must compile or download a native binary are allowed.
+allowBuilds:
+  '@confluentinc/kafka-javascript': true # downloads the prebuilt librdkafka binding
+  '@swc/core': true # selects the native SWC binary used by Jest
+  esbuild: true # native binary used by tsx
+  '@parcel/watcher': false # Jest watch mode; prebuilt binary arrives as an optional dependency
+
+# Supply-chain guard: do not resolve package versions published less than 7 days ago.
+minimumReleaseAge: 10080
