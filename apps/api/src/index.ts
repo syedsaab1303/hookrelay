@@ -33,6 +33,7 @@ async function main(): Promise<void> {
 
   const app = buildApp({
     logger,
+    pool,
     readinessTimeoutMs: config.READINESS_TIMEOUT_MS,
     readinessChecks: [
       postgresCheck(pool),

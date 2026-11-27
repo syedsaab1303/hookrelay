@@ -1,8 +1,7 @@
 import { afterEach, describe, expect, it } from '@jest/globals';
 import type { FastifyInstance } from 'fastify';
-import { createLogger } from '@hookrelay/core';
-import { buildApp } from '../src/app';
 import type { ReadinessCheck } from '../src/readiness';
+import { buildUnitApp } from './helpers';
 
 const ok = (name: string): ReadinessCheck => ({ name, check: async () => {} });
 const failing = (name: string): ReadinessCheck => ({
@@ -19,11 +18,7 @@ const hanging = (name: string): ReadinessCheck => ({
 let app: FastifyInstance | undefined;
 
 function makeApp(readinessChecks: ReadinessCheck[]): FastifyInstance {
-  app = buildApp({
-    logger: createLogger({ service: 'api-test', level: 'silent' }),
-    readinessChecks,
-    readinessTimeoutMs: 50,
-  });
+  app = buildUnitApp({ readinessChecks, readinessTimeoutMs: 50 });
   return app;
 }
 

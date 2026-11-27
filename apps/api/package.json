@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "tsx watch --conditions=@hookrelay/source --env-file-if-exists=../../.env src/index.ts | pino-pretty",
     "start": "node dist/index.js",
+    "seed": "tsx --conditions=@hookrelay/source --env-file-if-exists=../../.env src/cli/seed.ts",
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json"
   },

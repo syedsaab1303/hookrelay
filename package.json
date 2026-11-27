@@ -21,7 +21,7 @@
     "migrate": "node scripts/migrate.mjs up",
     "migrate:down": "node scripts/migrate.mjs down",
     "migrate:create": "node-pg-migrate create --migrations-dir infra/migrations --migration-file-language sql",
-    "seed": "node scripts/not-yet.mjs seed M1",
+    "seed": "pnpm --filter @hookrelay/api seed",
     "eval": "node scripts/not-yet.mjs eval M6",
     "eval:live": "node scripts/not-yet.mjs eval:live M6",
     "loadtest": "node scripts/not-yet.mjs loadtest M7"

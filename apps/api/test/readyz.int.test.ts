@@ -40,6 +40,7 @@ describe('GET /readyz against real infrastructure', () => {
 
     app = buildApp({
       logger,
+      pool,
       readinessTimeoutMs: 10_000,
       readinessChecks: [postgresCheck(pool), redisCheck(redis), kafkaCheck(admin, 10_000)],
     });

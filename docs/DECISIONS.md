@@ -69,7 +69,7 @@ trade-offs, and when I would choose differently. Newest milestone at the bottom.
 - **Choice:** one container that is both broker and controller (KRaft, no ZooKeeper).
   `auto.create.topics.enable=false`; a one-shot `kafka-init` container runs
   `infra/kafka/init-topics.sh` to create `deliveries.v1` (6 partitions) and `deliveries.dlq.v1`
-  (1 partition). Two listeners: `kafka:9092` for containers, `localhost:9094` for processes on the
+  (1 partition). Two listeners: `kafka:9092` for containers, `127.0.0.1:9094` for processes on the
   host. No volume: Kafka data is disposable in dev because PostgreSQL is the source of truth and the
   reconciler (M3) re-enqueues anything lost.
 - **Trade-offs:** replication factor 1 means no fault tolerance. Fine for a laptop demo only.
@@ -100,9 +100,72 @@ trade-offs, and when I would choose differently. Newest milestone at the bottom.
   in the `x-request-id` header. An incoming `x-request-id` is reused only if it matches
   `^[A-Za-z0-9._-]{1,64}$`; otherwise a UUID is generated (no log injection through the header).
 
+### ADR-010: Local URLs use 127.0.0.1, host ports are configurable
+
+- **Context:** on the owner's machine `localhost:5432` failed with `ECONNRESET`: Node resolved
+  `localhost` to IPv6 `::1`, where WSL's port relay (`wslrelay`) was listening, not Docker. Another
+  project's Redis also held host port 6379.
+- **Choice:** every URL in `.env.example`, and Kafka's advertised host listener, use `127.0.0.1`.
+  Host ports come from `*_HOST_PORT` variables in `.env` (Compose reads it), defaulting to the
+  standard ports.
+
+---
+
+## M1: Ingest, auth, outbox
+
+### ADR-011: API keys: random 256-bit tokens, stored as SHA-256, looked up by hash
+
+- **Format:** `hr_live_` + 32 random bytes (base64url). Shown once on creation; the database keeps
+  the SHA-256 hash and a display prefix (`hr_live_ab12cd34`).
+- **Why SHA-256 and not bcrypt/argon2:** slow hashes protect low-entropy passwords against guessing.
+  A 256-bit random key cannot be guessed, so a slow hash adds only latency (on every request) and
+  rules out an indexed lookup. Same approach as GitHub and Stripe tokens.
+- **Lookup:** `WHERE key_hash = $1` on the UNIQUE index, then a constant-time compare of the hashes
+  as defence in depth. Unknown, malformed and revoked keys all get the same 401.
+- **No cache:** every request reads the key row, so revocation takes effect on the next request.
+  Cost: one indexed query per request. A short-TTL cache would save it but delay revocation.
+- `last_used_at` is updated at most once a minute per key, fire-and-forget (never fails a request).
+- **Differently when:** very high request rates: cache with a short TTL plus a revocation event.
+
+### ADR-012: RBAC as a capability table, enforced by route config
+
+- Roles are not a ladder (`ingest` can send but not read; `viewer` can read but not send), so
+  `packages/core/src/rbac.ts` maps each capability to the roles that have it, cell for cell from
+  BUILD_SPEC 6.3, with a unit test per cell.
+- Every `/v1` route declares `config: { auth: '<capability>' | 'any' }`. An `onRoute` hook throws at
+  startup if a `/v1` route forgets it, so "unprotected by accident" cannot ship.
+- 401 = who are you? (no/invalid key). 403 = valid key, role not allowed, own tenant.
+
+### ADR-013: Tenant isolation: branded TenantId + TenantScope, 404 across tenants
+
+- `tenant_id` comes only from the authenticated key. `TenantId` is a branded type, so a plain string
+  from a request body cannot be passed where a tenant id is expected.
+- Handlers and services get a `TenantScope`, not the pool. `scope.query(sql, params)` always binds
+  `$1` = tenant id and refuses SQL that does not mention `tenant_id` and `$1` (a seatbelt against
+  forgetting the filter; the isolation tests are the proof).
+- Another tenant's id matches no rows, so the API answers 404, never 403: a 403 would confirm that
+  the id exists.
+- Only two places query without a scope: the key lookup in `auth.ts` (the tenant is what it finds
+  out) and tenant creation (seed).
+
+### ADR-014: zod wired into Fastify directly (no fastify-type-provider-zod)
+
+- `apps/api/src/zod.ts` (~50 lines) sets Fastify's validator compiler (`safeParse`, failures become
+  400 `validation_error` naming the fields) and serializer compiler (`parse` then stringify).
+- Response schemas are a security control: zod drops undeclared fields, so a column such as
+  `key_hash` cannot reach a response even if a query selects it.
+- Not using `fastify-type-provider-zod` 7: it pulls in `@fastify/swagger` as a peer we do not need,
+  and the wiring is small enough to own and explain.
+
+### ADR-015: Keyset (cursor) pagination with PostgreSQL's own timestamp text
+
+- Lists are ordered `created_at DESC, id DESC`; the cursor is the last row's `(created_at, id)`.
+  Faster than OFFSET on deep pages, and no skipped or repeated rows when new rows arrive.
+- The cursor stores `created_at::text` (microseconds), not a JS Date (milliseconds): rounding to
+  milliseconds would silently skip rows created within the same millisecond.
+
 ---
 
 ## Open questions for the owner
 
-- None blocking. The repo lives in `hookrelay/` inside the interview-prep folder; it becomes the
-  GitHub repo `hookrelay` when you push it.
+- None blocking.

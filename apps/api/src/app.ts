@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { ErrorBody, Pool } from '@hookrelay/core';
 import {
   fastify,
   LogController,
@@ -6,19 +7,21 @@ import {
   type FastifyError,
   type FastifyInstance,
 } from 'fastify';
+import { installAuth } from './auth';
+import { HttpError } from './errors';
 import type { ReadinessCheck } from './readiness';
+import { registerApiKeyRoutes } from './routes/api-keys';
 import { registerHealthRoutes } from './routes/health';
+import { registerMeRoutes } from './routes/me';
+import { installZod } from './zod';
 
 export interface AppDeps {
   /** Our pino logger (from @hookrelay/core) fits this type; Fastify adds request_id to each line. */
   logger: FastifyBaseLogger;
+  /** Used by auth and routes. The pool connects lazily, so tests that never query need no database. */
+  pool: Pool;
   readinessChecks: readonly ReadinessCheck[];
   readinessTimeoutMs: number;
-}
-
-/** The one error shape every endpoint returns. */
-export interface ErrorBody {
-  error: { code: string; message: string; request_id: string };
 }
 
 /** Accept a caller's x-request-id only if it is short and plain, so it is safe to log and echo. */
@@ -42,10 +45,15 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     },
   });
 
+  installZod(app);
+
   // Echo the request id so a caller can quote it when reporting a problem.
   app.addHook('onRequest', async (request, reply) => {
     void reply.header('x-request-id', request.id);
   });
+
+  // Must run before any /v1 route is registered: it checks that each one declares config.auth.
+  installAuth(app, { pool: deps.pool });
 
   app.setNotFoundHandler(async (request, reply) => {
     const body: ErrorBody = {
@@ -54,35 +62,45 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     return reply.code(404).send(body);
   });
 
-  app.setErrorHandler<FastifyError>(async (err, request, reply) => {
-    const status =
-      typeof err.statusCode === 'number' && err.statusCode >= 400 && err.statusCode < 600
-        ? err.statusCode
-        : 500;
-
-    if (status >= 500) {
+  app.setErrorHandler<FastifyError | HttpError>(async (err, request, reply) => {
+    const body = toErrorBody(err, request.id);
+    if (body.status >= 500) {
       request.log.error({ err }, 'request failed');
     }
-
-    // 5xx messages are generic on purpose: internal details stay in the logs.
-    const body: ErrorBody = {
-      error: {
-        code: err.validation
-          ? 'validation_error'
-          : status >= 500
-            ? 'internal_error'
-            : 'bad_request',
-        message: status >= 500 ? 'Internal server error' : err.message,
-        request_id: request.id,
-      },
-    };
-    return reply.code(status).send(body);
+    return reply.code(body.status).send({ error: body.error } satisfies ErrorBody);
   });
 
   registerHealthRoutes(app, {
     readinessChecks: deps.readinessChecks,
     readinessTimeoutMs: deps.readinessTimeoutMs,
   });
+  registerMeRoutes(app);
+  registerApiKeyRoutes(app);
 
   return app;
+}
+
+/** Maps any thrown error to the one error shape. 5xx messages stay generic: details go to logs. */
+function toErrorBody(
+  err: FastifyError | HttpError,
+  requestId: string,
+): { status: number; error: ErrorBody['error'] } {
+  if (err instanceof HttpError) {
+    return {
+      status: err.statusCode,
+      error: { code: err.code, message: err.message, request_id: requestId },
+    };
+  }
+  const status =
+    typeof err.statusCode === 'number' && err.statusCode >= 400 && err.statusCode < 600
+      ? err.statusCode
+      : 500;
+  return {
+    status,
+    error: {
+      code: status >= 500 ? 'internal_error' : 'bad_request',
+      message: status >= 500 ? 'Internal server error' : err.message,
+      request_id: requestId,
+    },
+  };
 }

@@ -25,6 +25,35 @@ export function createPool(connectionString: string, options: PoolOptions): Pool
 }
 
 /**
+ * Runs `fn` inside one transaction on one connection: BEGIN, then COMMIT if `fn` resolves,
+ * ROLLBACK if it throws. Either every statement in `fn` is saved, or none is.
+ */
+export async function withTransaction<T>(
+  pool: Pool,
+  fn: (client: PoolClient) => Promise<T>,
+): Promise<T> {
+  const client = await pool.connect();
+  // If ROLLBACK itself fails the connection is in an unknown state: release(err) discards it.
+  let brokenConnection: Error | undefined;
+  try {
+    await client.query('BEGIN');
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    try {
+      await client.query('ROLLBACK');
+    } catch (rollbackErr) {
+      brokenConnection =
+        rollbackErr instanceof Error ? rollbackErr : new Error(String(rollbackErr));
+    }
+    throw err;
+  } finally {
+    client.release(brokenConnection);
+  }
+}
+
+/**
  * Thin query helper: runs parameterised SQL and returns typed rows.
  * Values always travel as `params` ($1, $2, ...), never concatenated into `sql`, which prevents SQL injection.
  */
