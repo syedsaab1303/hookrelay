@@ -57,7 +57,11 @@ curl http://127.0.0.1:3000/readyz    # {"status":"ok","checks":{"postgres":"ok",
 
 **Port already in use?** Another local project may hold 5432, 6379, 9094 or 9090. Change the
 `*_HOST_PORT` variables in `.env` and the matching URL (for example `REDIS_HOST_PORT=6381` and
-`REDIS_URL=redis://localhost:6381`), then run `docker compose up -d --wait` again.
+`REDIS_URL=redis://127.0.0.1:6381`), then run `docker compose up -d --wait` again.
+
+URLs use `127.0.0.1`, not `localhost`: on some machines `localhost` resolves to IPv6 `::1` first,
+where another program can be listening (for example WSL's port relay), and connections fail with
+`ECONNRESET`.
 
 ## Scripts
 
