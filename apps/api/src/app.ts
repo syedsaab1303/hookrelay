@@ -12,6 +12,7 @@ import { HttpError } from './errors';
 import type { ReadinessCheck } from './readiness';
 import { registerApiKeyRoutes } from './routes/api-keys';
 import { registerEndpointRoutes } from './routes/endpoints';
+import { registerEventRoutes } from './routes/events';
 import { registerHealthRoutes } from './routes/health';
 import { registerMeRoutes } from './routes/me';
 import type { EndpointSecurity } from './services/endpoints';
@@ -81,6 +82,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   registerMeRoutes(app);
   registerApiKeyRoutes(app);
   registerEndpointRoutes(app, deps.endpointSecurity);
+  registerEventRoutes(app);
 
   return app;
 }
@@ -103,9 +105,15 @@ function toErrorBody(
   return {
     status,
     error: {
-      code: status >= 500 ? 'internal_error' : 'bad_request',
+      code: status >= 500 ? 'internal_error' : (CLIENT_ERROR_CODES[status] ?? 'bad_request'),
       message: status >= 500 ? 'Internal server error' : err.message,
       request_id: requestId,
     },
   };
 }
+
+/** Codes for Fastify's own 4xx errors (raised before our handlers run). */
+const CLIENT_ERROR_CODES: Record<number, string> = {
+  413: 'payload_too_large',
+  415: 'unsupported_media_type',
+};

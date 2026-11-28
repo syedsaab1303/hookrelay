@@ -194,6 +194,46 @@ trade-offs, and when I would choose differently. Newest milestone at the bottom.
   project must only run locally. The gap closes before any SSRF claim goes on the resume.
 - Audit entries for endpoints record the host only, because a full URL can carry tokens.
 
+### ADR-019: Ingest in one transaction: the transactional outbox
+
+- **Context (dual-write problem):** accepting an event means writing to PostgreSQL _and_ telling
+  Kafka. Two systems cannot commit together. Commit the DB first and the process dies before the
+  Kafka publish: the event is saved but never delivered. Publish first and the DB commit fails: a
+  delivery for an event that does not exist.
+- **Options:** dual write (unsafe, see above); Kafka transactions (do not cover PostgreSQL); CDC
+  with Debezium (robust, but another system to run); transactional outbox.
+- **Choice:** `POST /v1/events` writes the event, one `deliveries` row per matching endpoint, and
+  one `outbox` row per pending delivery, in **one** PostgreSQL transaction. The outbox row is the
+  Kafka message. A relay (Part 1.4) publishes outbox rows later. All or nothing is proven by a test
+  that makes the outbox insert fail and checks that no event or delivery was saved.
+- **Trade-off:** extra latency before delivery (relay poll interval) and an outbox table to clean.
+- **Differently when:** very high volume: CDC from the WAL instead of polling.
+
+### ADR-020: Idempotency-Key with INSERT ... ON CONFLICT DO NOTHING
+
+- "Look up the key, then insert" races: two concurrent retries both see nothing and both insert.
+  Instead the INSERT itself is the check: `ON CONFLICT (tenant_id, idempotency_key) DO NOTHING`.
+  PostgreSQL makes the second insert wait for the first to commit, then inserts nothing; we then read
+  the earlier event. Test: five parallel requests with one key create exactly one event.
+- Same key + same body: `200`, the original `{event_id, deliveries}`, header `Idempotent-Replay: true`.
+  Same key + different body: `422 idempotency_key_reuse`.
+- "Same body" compares SHA-256 of canonical JSON (sorted keys), so a client whose JSON library orders
+  keys differently is not punished.
+- Keys are scoped per tenant and kept forever (they live on the event row). Stripe expires them after
+  24 h; we could add that with a cleanup job if the table grew large.
+
+### ADR-021: Fan-out in SQL; the Kafka message is a pointer
+
+- Fan-out is one `INSERT ... SELECT` over the tenant's endpoints, matching
+  `'*' = ANY(event_types) OR type = ANY(event_types)`. Paused endpoints get `parked` deliveries and
+  no outbox row (released on resume, M3).
+- The message is `{delivery_id, tenant_id, endpoint_id, round, reason}` (`deliveryMessageSchema`),
+  never the payload. The worker reads the truth from PostgreSQL, so a lost or duplicated message
+  cannot corrupt data. Message key = `endpoint_id`: one endpoint's first attempts share a partition.
+- Request bodies are capped at 256 KB (413 above). Lists never include payloads; the detail does.
+- Note for M2: `jsonb` does not keep key order, so the delivered body is the stored JSON
+  re-serialised once. We sign exactly the bytes we send.
+
 ---
 
 ## Open questions for the owner

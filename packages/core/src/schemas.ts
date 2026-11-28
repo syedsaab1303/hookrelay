@@ -129,3 +129,78 @@ export const endpointListSchema = z.object({
   data: z.array(endpointSchema),
   next_cursor: z.string().nullable(),
 });
+
+// Events
+
+/** A concrete event type such as `order.created` (no `*`: that only exists in endpoint filters). */
+export const eventTypeNameSchema = z
+  .string()
+  .min(1)
+  .max(100)
+  .regex(/^[A-Za-z0-9_.:-]+$/, 'must be letters, digits and _ . : -');
+
+/** The event payload is any JSON object. HookRelay stores and forwards it, never interprets it. */
+export const eventPayloadSchema = z.record(z.string(), z.unknown());
+
+export const ingestEventBodySchema = z.strictObject({
+  type: eventTypeNameSchema,
+  payload: eventPayloadSchema,
+});
+export type IngestEventInput = z.output<typeof ingestEventBodySchema>;
+
+/** Loose: every other header passes through untouched. Header names arrive lower-cased. */
+export const ingestEventHeadersSchema = z.looseObject({
+  'idempotency-key': z
+    .string()
+    .min(1)
+    .max(255)
+    .regex(/^[\x21-\x7E]+$/, 'must be printable ASCII without spaces')
+    .optional(),
+});
+
+export const ingestEventResponseSchema = z.object({
+  event_id: z.uuid(),
+  /** How many endpoints this event will be delivered to (including parked ones). */
+  deliveries: z.number().int().min(0),
+});
+
+export const deliveryStatusSchema = z.enum([
+  'pending',
+  'in_flight',
+  'retrying',
+  'delivered',
+  'dead',
+  'parked',
+]);
+
+export const eventSummarySchema = z.object({
+  id: z.uuid(),
+  type: z.string(),
+  idempotency_key: z.string().nullable(),
+  created_at: isoDate,
+});
+
+export const eventDeliverySchema = z.object({
+  id: z.uuid(),
+  endpoint_id: z.uuid(),
+  status: deliveryStatusSchema,
+  attempt_count: z.number().int(),
+  last_status_code: z.number().int().nullable(),
+  updated_at: isoDate,
+});
+
+export const eventDetailSchema = eventSummarySchema.extend({
+  payload: eventPayloadSchema,
+  deliveries: z.array(eventDeliverySchema),
+});
+
+export const eventListQuerySchema = paginationQuerySchema.extend({
+  type: eventTypeNameSchema.optional(),
+  from: z.iso.datetime({ offset: true }).optional(),
+  to: z.iso.datetime({ offset: true }).optional(),
+});
+
+export const eventListSchema = z.object({
+  data: z.array(eventSummarySchema),
+  next_cursor: z.string().nullable(),
+});
