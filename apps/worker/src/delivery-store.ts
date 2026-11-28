@@ -72,25 +72,30 @@ export async function parkDelivery(
   );
 }
 
+/** Why a delivery waits without using an attempt (`deliveries.defer_reason`). */
+export type DeferReason = 'breaker_open' | 'rate_limited';
+
 /**
- * Deferral (BUILD_SPEC 5.4): breaker open or no rate-limit token. The delivery waits as `retrying`
- * until `dueAtMs`, and NO attempt is used: attempt_count and round_attempts do not change.
- * Returns false if the delivery was no longer pending/retrying (someone else moved it).
+ * Deferral (BUILD_SPEC 5.4): breaker open or no rate-limit token. The
+ * delivery waits as `retrying` until `dueAtMs`, and NO attempt is used: attempt_count and
+ * round_attempts do not change. `defer_reason` records why, for the dashboard's "why delayed?" chip;
+ * the next claim clears it. Returns false if the delivery was no longer pending/retrying.
  */
 export async function deferDelivery(
   pool: Pool,
   deliveryId: string,
   tenantId: string,
   dueAtMs: number,
+  reason: DeferReason,
 ): Promise<boolean> {
   const rows = await query(
     pool,
     `UPDATE deliveries
         SET status = 'retrying', next_attempt_at = to_timestamp($3::double precision / 1000),
-            updated_at = now()
+            defer_reason = $4, updated_at = now()
       WHERE id = $1 AND tenant_id = $2 AND status IN ('pending', 'retrying')
       RETURNING id`,
-    [deliveryId, tenantId, dueAtMs],
+    [deliveryId, tenantId, dueAtMs, reason],
   );
   return rows.length === 1;
 }

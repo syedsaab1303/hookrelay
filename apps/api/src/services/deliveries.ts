@@ -9,7 +9,7 @@ import { parseCursor } from './cursor';
  */
 
 const COLUMNS = `d.id, d.event_id, d.endpoint_id, d.status, d.attempt_count, d.round, d.round_attempts,
-                 d.next_attempt_at, d.last_status_code, d.last_error, d.delivered_at, d.dead_at,
+                 d.next_attempt_at, d.defer_reason, d.last_status_code, d.last_error, d.delivered_at, d.dead_at,
                  d.created_at, d.updated_at, d.created_at::text AS cursor_created_at`;
 
 export interface DeliveryRow {
@@ -21,6 +21,7 @@ export interface DeliveryRow {
   round: number;
   round_attempts: number;
   next_attempt_at: Date | null;
+  defer_reason: 'breaker_open' | 'rate_limited' | 'secret_unavailable' | null;
   last_status_code: number | null;
   last_error: string | null;
   delivered_at: Date | null;

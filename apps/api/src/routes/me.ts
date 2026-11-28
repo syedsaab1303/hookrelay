@@ -1,4 +1,4 @@
-import { meResponseSchema } from '@hookrelay/core';
+import { capabilitiesOf, meResponseSchema } from '@hookrelay/core';
 import type { FastifyInstance } from 'fastify';
 import { getAuth } from '../auth';
 import type { ZodTypeProvider } from '../zod';
@@ -16,6 +16,7 @@ export function registerMeRoutes(app: FastifyInstance): void {
           tenant: { id: auth.tenantId, name: auth.tenantName },
           role: auth.role,
           key: { id: auth.keyId, name: auth.keyName, prefix: auth.keyPrefix },
+          capabilities: capabilitiesOf(auth.role),
         };
       },
     );

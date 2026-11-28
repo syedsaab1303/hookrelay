@@ -23,6 +23,7 @@ import {
   loadSigningSecrets,
   parkDelivery,
   recordAttemptResult,
+  type DeferReason,
   type DeliveryStatus,
 } from './delivery-store';
 import { sendWebhook, type HttpAttemptResult, type HttpOutcome } from './http-client';
@@ -74,7 +75,7 @@ export type SkipReason =
 export type ProcessResult =
   | { kind: 'skipped'; reason: SkipReason; status?: DeliveryStatus }
   | { kind: 'parked' }
-  | { kind: 'deferred'; reason: 'breaker_open' | 'rate_limited'; untilMs: number }
+  | { kind: 'deferred'; reason: DeferReason; untilMs: number }
   | {
       kind: 'attempted';
       eventId: string;
@@ -123,11 +124,8 @@ export async function processDeliveryMessage(
     return { kind: 'parked' };
   }
 
-  const defer = async (
-    reason: 'breaker_open' | 'rate_limited',
-    untilMs: number,
-  ): Promise<ProcessResult> => {
-    if (await deferDelivery(deps.pool, ctx.deliveryId, ctx.tenantId, untilMs)) {
+  const defer = async (reason: DeferReason, untilMs: number): Promise<ProcessResult> => {
+    if (await deferDelivery(deps.pool, ctx.deliveryId, ctx.tenantId, untilMs, reason)) {
       await failOpen(deps, 'retry_schedule', () =>
         scheduleRetry(deps.redis, ctx.deliveryId, untilMs),
       );

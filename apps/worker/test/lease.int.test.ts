@@ -111,6 +111,15 @@ describe('claimDelivery()', () => {
     expect(await claim(f.deliveryId)).toMatchObject({ attemptNo: 1 });
   });
 
+  it('a deferred delivery (breaker open / rate limited) loses its defer_reason when claimed', async () => {
+    const f = await createFixture(pool, { deliveryStatus: 'retrying' });
+    await query(pool, "UPDATE deliveries SET defer_reason = 'rate_limited' WHERE id = $1", [
+      f.deliveryId,
+    ]);
+    expect(await claim(f.deliveryId)).toMatchObject({ attemptNo: 1 });
+    expect((await deliveryRow(pool, f.deliveryId)).defer_reason).toBeNull();
+  });
+
   it.each([['delivered'], ['dead'], ['parked']] as const)(
     'a %s delivery is not claimable and gets no attempt row',
     async (status) => {

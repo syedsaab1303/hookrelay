@@ -11,6 +11,7 @@ import { installAuth } from './auth';
 import { HttpError } from './errors';
 import type { ReadinessCheck } from './readiness';
 import { registerApiKeyRoutes } from './routes/api-keys';
+import { registerDashboardRoutes } from './routes/dashboard';
 import { registerDeliveryRoutes } from './routes/deliveries';
 import { registerEndpointRoutes } from './routes/endpoints';
 import { registerEventRoutes } from './routes/events';
@@ -87,6 +88,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   registerEndpointRoutes(app, deps.endpointSecurity, deps.redis);
   registerEventRoutes(app);
   registerDeliveryRoutes(app);
+  registerDashboardRoutes(app, deps.redis);
 
   return app;
 }

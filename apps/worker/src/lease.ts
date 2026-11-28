@@ -59,6 +59,7 @@ export async function claimDelivery(pool: Pool, input: ClaimInput): Promise<Clai
               lease_expires_at = now() + make_interval(secs => $3::double precision / 1000),
               attempt_count = attempt_count + 1,
               round_attempts = round_attempts + 1,
+              defer_reason = NULL,  -- an attempt starts, so it is no longer "deferred"
               updated_at = now()
         WHERE id = $1
           AND (status IN ('pending', 'retrying')

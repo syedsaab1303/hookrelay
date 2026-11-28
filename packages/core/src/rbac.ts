@@ -34,6 +34,14 @@ export function can(role: Role, capability: Capability): boolean {
   return allowed.includes(role);
 }
 
+/**
+ * Every capability the role has, in table order. GET /v1/me sends this list so the dashboard can hide
+ * buttons the caller may not use. That is convenience only: the server still checks every request.
+ */
+export function capabilitiesOf(role: Role): Capability[] {
+  return (Object.keys(CAPABILITIES) as Capability[]).filter((capability) => can(role, capability));
+}
+
 export function isRole(value: string): value is Role {
   return (ROLES as readonly string[]).includes(value);
 }

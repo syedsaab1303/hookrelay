@@ -470,6 +470,7 @@ describe('processDeliveryMessage (worker algorithm)', () => {
         status: 'retrying',
         attempt_count: 0,
         round_attempts: 0,
+        defer_reason: 'breaker_open', // the dashboard's "why delayed?" chip
       });
       expect(await attemptRows(pool, f.deliveryId)).toHaveLength(0);
       expect(await redis.zscore(RETRY_SCHEDULE_KEY, f.deliveryId)).not.toBeNull();
@@ -507,6 +508,7 @@ describe('processDeliveryMessage (worker algorithm)', () => {
       expect(await deliveryRow(pool, second.deliveryId)).toMatchObject({
         status: 'retrying',
         attempt_count: 0,
+        defer_reason: 'rate_limited',
       });
       expect(hits).toHaveLength(1);
     });

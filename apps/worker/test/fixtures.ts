@@ -124,13 +124,15 @@ export interface DeliveryRow {
   delivered_at: Date | null;
   next_attempt_at: Date | null;
   dead_at: Date | null;
+  defer_reason: string | null;
 }
 
 export async function deliveryRow(pool: Pool, deliveryId: string): Promise<DeliveryRow> {
   const [row] = await query<DeliveryRow>(
     pool,
     `SELECT status, attempt_count, round, round_attempts, lease_owner, lease_expires_at,
-            last_status_code, last_error, delivered_at, next_attempt_at, dead_at
+            last_status_code, last_error, delivered_at, next_attempt_at, dead_at,
+            defer_reason
        FROM deliveries WHERE id = $1`,
     [deliveryId],
   );

@@ -43,6 +43,8 @@ describe('authentication against the database', () => {
         name: 'auth-viewer',
         prefix: tenant.keys.viewer.slice(0, 16),
       },
+      // The dashboard shows or hides buttons from this list; the server still checks every call.
+      capabilities: ['data:read', 'agent:run'],
     });
   });
 

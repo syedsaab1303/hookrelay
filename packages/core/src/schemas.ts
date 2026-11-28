@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { ROLES } from './rbac';
+import { CAPABILITIES, ROLES, type Capability } from './rbac';
 
 /**
  * Request and response schemas for the public API, shared by the API (validation and serialisation)
@@ -16,6 +16,7 @@ export const nullableIsoDate = z
   .transform((date) => date?.toISOString() ?? null);
 
 export const roleSchema = z.enum(ROLES);
+export const capabilitySchema = z.enum(Object.keys(CAPABILITIES) as [Capability, ...Capability[]]);
 
 export const errorBodySchema = z.object({
   error: z.object({ code: z.string(), message: z.string(), request_id: z.string() }),
@@ -34,6 +35,8 @@ export const meResponseSchema = z.object({
   tenant: z.object({ id: z.uuid(), name: z.string() }),
   role: roleSchema,
   key: z.object({ id: z.uuid(), name: z.string(), prefix: z.string() }),
+  /** What this key's role may do. The dashboard hides other buttons; the server still checks. */
+  capabilities: z.array(capabilitySchema),
 });
 export type MeResponse = z.output<typeof meResponseSchema>;
 
@@ -275,6 +278,9 @@ export const attemptOutcomeSchema = z.enum([
   'lease_expired',
 ]);
 
+/** Why a `retrying` delivery waits WITHOUT a failed attempt (BUILD_SPEC 5.4 deferral). */
+export const deferReasonSchema = z.enum(['breaker_open', 'rate_limited', 'secret_unavailable']);
+
 export const deliverySchema = z.object({
   id: z.uuid(),
   event_id: z.uuid(),
@@ -284,6 +290,8 @@ export const deliverySchema = z.object({
   round: z.number().int(),
   round_attempts: z.number().int(),
   next_attempt_at: nullableIsoDate,
+  /** null = an ordinary backoff after a failed attempt (or not waiting at all). */
+  defer_reason: deferReasonSchema.nullable(),
   last_status_code: z.number().int().nullable(),
   last_error: z.string().nullable(),
   delivered_at: nullableIsoDate,
@@ -328,4 +336,81 @@ export const bulkReplayBodySchema = z.strictObject({
 export const bulkReplayResponseSchema = z.object({
   replayed: z.number().int().min(0),
   delivery_ids: z.array(z.uuid()),
+});
+
+export type DeliveryDetail = z.output<typeof deliveryDetailSchema>;
+export type DeliveryAttempt = z.output<typeof deliveryAttemptSchema>;
+export type EventSummary = z.output<typeof eventSummarySchema>;
+export type EventDetail = z.output<typeof eventDetailSchema>;
+export type EndpointWithBreaker = z.output<typeof endpointWithBreakerSchema>;
+export type EndpointHealth = z.output<typeof endpointHealthSchema>;
+export type CreatedEndpoint = z.output<typeof createdEndpointSchema>;
+export type CreatedApiKey = z.output<typeof createdApiKeySchema>;
+export type DeliveryStatus = z.output<typeof deliveryStatusSchema>;
+/** Breaker state as the API reports it (`unknown` when Redis could not be asked). */
+export type ApiBreakerState = z.output<typeof breakerStateSchema>;
+
+// Stats (Overview screen, M5)
+
+const countsByStatus = z.record(deliveryStatusSchema, z.number().int());
+
+export const statsSchema = z.object({
+  /** Events received in the last 24 h. */
+  events_24h: z.number().int(),
+  /** Current deliveries by status (all time): `dead` is the size of the dead-letter list. */
+  deliveries: countsByStatus,
+  /** Finished attempts in the last 24 h (in-flight ones are not counted). */
+  attempts_24h: z.object({
+    finished: z.number().int(),
+    succeeded: z.number().int(),
+    failed: z.number().int(),
+    /** null when there were no finished attempts. */
+    success_rate: z.number().nullable(),
+  }),
+  /** Attempt latency (attempts that got a response or timed out), last 24 h, whole ms. */
+  latency_ms_24h: z.object({
+    p50: z.number().nullable(),
+    p95: z.number().nullable(),
+    p99: z.number().nullable(),
+  }),
+  /** Endpoints by circuit-breaker state. `unknown` when Redis could not be asked. */
+  breakers: z.record(breakerStateSchema, z.number().int()),
+  /** Finished attempts per minute for the last 60 minutes, oldest first (60 buckets). */
+  per_minute: z.array(
+    z.object({ minute: isoDate, succeeded: z.number().int(), failed: z.number().int() }),
+  ),
+  /** The 10 newest failed attempts of the last 24 h. */
+  latest_failures: z.array(
+    z.object({
+      delivery_id: z.uuid(),
+      endpoint_id: z.uuid(),
+      attempt_no: z.number().int(),
+      outcome: attemptOutcomeSchema,
+      status_code: z.number().int().nullable(),
+      error_class: z.string().nullable(),
+      started_at: isoDate,
+    }),
+  ),
+});
+export type Stats = z.output<typeof statsSchema>;
+
+// Audit log (Settings screen, M5)
+
+export const auditLogEntrySchema = z.object({
+  /** bigserial, sent as a string (JavaScript numbers cannot hold every int8). */
+  id: z.string(),
+  /** null = the system itself (seed script, background jobs). */
+  actor_key_id: z.uuid().nullable(),
+  actor_role: z.string().nullable(),
+  action: z.string(),
+  target_type: z.string().nullable(),
+  target_id: z.string().nullable(),
+  details: z.record(z.string(), z.unknown()).nullable(),
+  created_at: isoDate,
+});
+export type AuditLogEntry = z.output<typeof auditLogEntrySchema>;
+
+export const auditLogListSchema = z.object({
+  data: z.array(auditLogEntrySchema),
+  next_cursor: z.string().nullable(),
 });

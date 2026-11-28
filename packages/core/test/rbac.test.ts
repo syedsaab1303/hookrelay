@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import { can, CAPABILITIES, ROLES, type Capability, type Role } from '../src/rbac';
+import { can, capabilitiesOf, CAPABILITIES, ROLES, type Capability, type Role } from '../src/rbac';
 
 /**
  * BUILD_SPEC 6.3, copied cell by cell. If someone edits CAPABILITIES, this test says which cell changed.
@@ -31,5 +31,21 @@ describe('RBAC matrix (every cell)', () => {
 
   it('covers exactly the capabilities in the spec table', () => {
     expect(Object.keys(CAPABILITIES).sort()).toEqual(Object.keys(MATRIX).sort());
+  });
+});
+
+describe('capabilitiesOf (sent to the dashboard by GET /v1/me)', () => {
+  it('lists exactly the capabilities a role has, in table order', () => {
+    expect(capabilitiesOf('viewer')).toEqual(['data:read', 'agent:run']);
+    expect(capabilitiesOf('ingest')).toEqual(['events:send']);
+    expect(capabilitiesOf('admin')).toEqual(Object.keys(CAPABILITIES));
+  });
+
+  it('agrees with can() for every role and capability', () => {
+    for (const role of ROLES) {
+      for (const capability of Object.keys(CAPABILITIES) as Capability[]) {
+        expect(capabilitiesOf(role).includes(capability)).toBe(can(role, capability));
+      }
+    }
   });
 });
