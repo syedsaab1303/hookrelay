@@ -131,12 +131,21 @@ function logResult(logger: Logger, fields: Record<string, unknown>, result: Proc
     case 'parked':
       logger.info(fields, 'endpoint paused: delivery parked');
       return;
-    case 'deferred':
-      logger.info(
-        { ...fields, defer: result.reason, until: new Date(result.untilMs).toISOString() },
-        'delivery deferred (no attempt used)',
-      );
+    case 'deferred': {
+      const deferred = {
+        ...fields,
+        defer: result.reason,
+        until: new Date(result.untilMs).toISOString(),
+      };
+      if (result.reason === 'secret_unavailable') {
+        // Needs a human: the endpoint has no active secret, or SECRET_ENC_KEY is not the one it was
+        // encrypted with. Deferred (not blocked, not lost) until that is fixed.
+        logger.error(deferred, 'endpoint has no usable signing secret: delivery deferred');
+      } else {
+        logger.info(deferred, 'delivery deferred (no attempt used)');
+      }
       return;
+    }
     case 'skipped':
       logger.debug({ ...fields, skip: result.reason }, 'message skipped (duplicate or stale)');
       return;

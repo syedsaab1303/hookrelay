@@ -73,10 +73,10 @@ export async function parkDelivery(
 }
 
 /** Why a delivery waits without using an attempt (`deliveries.defer_reason`). */
-export type DeferReason = 'breaker_open' | 'rate_limited';
+export type DeferReason = 'breaker_open' | 'rate_limited' | 'secret_unavailable';
 
 /**
- * Deferral (BUILD_SPEC 5.4): breaker open or no rate-limit token. The
+ * Deferral (BUILD_SPEC 5.4): breaker open, no rate-limit token, or no usable signing secret. The
  * delivery waits as `retrying` until `dueAtMs`, and NO attempt is used: attempt_count and
  * round_attempts do not change. `defer_reason` records why, for the dashboard's "why delayed?" chip;
  * the next claim clears it. Returns false if the delivery was no longer pending/retrying.
@@ -123,14 +123,15 @@ export async function loadEvent(
 /**
  * The endpoint's active signing secrets, newest first, decrypted. "Active" = no expiry yet, or an
  * expiry in the future (the old secret during a rotation's overlap window).
- * Throws if a secret does not decrypt (wrong SECRET_ENC_KEY): that is a worker misconfiguration.
+ * null when the endpoint has no usable secret: none active, or one that does not decrypt (another
+ * SECRET_ENC_KEY, or tampered bytes). Database errors still throw (they are transient).
  */
 export async function loadSigningSecrets(
   pool: Pool,
   endpointId: string,
   tenantId: string,
   secretKey: Buffer,
-): Promise<string[]> {
+): Promise<string[] | null> {
   const rows = await query<{ secret_enc: Buffer }>(
     pool,
     `SELECT s.secret_enc
@@ -141,9 +142,16 @@ export async function loadSigningSecrets(
       ORDER BY s.created_at DESC, s.id`,
     [endpointId, tenantId],
   );
-  return rows.map((row) =>
-    decryptSecret(row.secret_enc, secretKey, endpointSecretContext(endpointId)),
-  );
+  if (rows.length === 0) return null;
+  try {
+    return rows.map((row) =>
+      decryptSecret(row.secret_enc, secretKey, endpointSecretContext(endpointId)),
+    );
+  } catch {
+    // AES-GCM refused: encrypted with another SECRET_ENC_KEY, or the bytes were changed. This will
+    // not fix itself on a retry in a second, so it is NOT an "unexpected" error (see process-message).
+    return null;
+  }
 }
 
 export interface RecordedAttempt {

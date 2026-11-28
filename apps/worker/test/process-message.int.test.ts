@@ -381,15 +381,16 @@ describe('processDeliveryMessage (worker algorithm)', () => {
     expect(Date.now() - started).toBeLessThan(2_000);
   }, 10_000);
 
-  it('a wrong SECRET_ENC_KEY throws before claiming, so no attempt is wasted', async () => {
+  it('a wrong SECRET_ENC_KEY is caught before claiming: deferred, so no attempt is wasted', async () => {
     const f = await fixture();
-    await expect(
-      processDeliveryMessage(deps({ secretKey: Buffer.alloc(32, 1) }), messageFor(f)),
-    ).rejects.toThrow();
+    expect(
+      await processDeliveryMessage(deps({ secretKey: Buffer.alloc(32, 1) }), messageFor(f)),
+    ).toMatchObject({ kind: 'deferred', reason: 'secret_unavailable' });
     expect(await deliveryRow(pool, f.deliveryId)).toMatchObject({
-      status: 'pending',
+      status: 'retrying',
       attempt_count: 0,
     });
+    expect(hits).toHaveLength(0);
   });
 
   describe('M3: retries and dead letters', () => {
@@ -447,6 +448,50 @@ describe('processDeliveryMessage (worker algorithm)', () => {
       expect(await processDeliveryMessage(deps(), messageFor(f, { reason: 'retry' }))).toEqual({
         kind: 'skipped',
         reason: 'not_due',
+      });
+      expect(hits).toHaveLength(0);
+    });
+  });
+
+  describe('an endpoint without a usable signing secret (found in M5)', () => {
+    // Before: the worker threw, the message was never committed and was redelivered every second,
+    // so ONE bad endpoint blocked every delivery behind it on the same Kafka partition.
+    it('a secret that cannot be decrypted (other key / tampered): deferred, no attempt, no request', async () => {
+      const f = await fixture();
+      await query(
+        pool,
+        `UPDATE endpoint_secrets SET secret_enc = set_byte(secret_enc, 20, (get_byte(secret_enc, 20) + 1) % 256)
+          WHERE endpoint_id = $1`,
+        [f.endpointId],
+      );
+      const before = Date.now();
+
+      const result = await processDeliveryMessage(deps(), messageFor(f));
+
+      expect(result).toMatchObject({ kind: 'deferred', reason: 'secret_unavailable' });
+      if (result.kind === 'deferred') {
+        expect(result.untilMs - before).toBeGreaterThanOrEqual(4 * 60_000); // checked again in ~5 min
+      }
+      expect(hits).toHaveLength(0);
+      expect(await deliveryRow(pool, f.deliveryId)).toMatchObject({
+        status: 'retrying',
+        attempt_count: 0,
+        defer_reason: 'secret_unavailable',
+      });
+      expect(await attemptRows(pool, f.deliveryId)).toHaveLength(0);
+      expect(await redis.zscore(RETRY_SCHEDULE_KEY, f.deliveryId)).not.toBeNull();
+    });
+
+    it('no active secret at all: deferred the same way', async () => {
+      const f = await fixture();
+      await query(
+        pool,
+        `UPDATE endpoint_secrets SET expires_at = now() - interval '1 second' WHERE endpoint_id = $1`,
+        [f.endpointId],
+      );
+      expect(await processDeliveryMessage(deps(), messageFor(f))).toMatchObject({
+        kind: 'deferred',
+        reason: 'secret_unavailable',
       });
       expect(hits).toHaveLength(0);
     });

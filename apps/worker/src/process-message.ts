@@ -96,6 +96,8 @@ const MIN_HTTP_TIMEOUT_MS = 1_000;
 const DUE_TOLERANCE_MS = 1_000;
 /** While a half-open probe is running, others check back after about this long. */
 const HALF_OPEN_RECHECK_MS = 1_000;
+/** An endpoint without a usable signing secret is looked at again after this long. */
+export const SECRET_RECHECK_MS = 5 * 60_000;
 
 export async function processDeliveryMessage(
   deps: ProcessDeps,
@@ -151,11 +153,13 @@ export async function processDeliveryMessage(
     return defer('rate_limited', now() + token.retryAfterMs + Math.round(random() * 100));
   }
 
-  // Prepare before claiming, so a configuration problem (no secret, wrong SECRET_ENC_KEY) fails the
-  // message without burning one of the customer's attempts.
+  // Prepare before claiming, so a configuration problem does not burn one of the customer's attempts.
+  // No usable secret (none active, or encrypted with another SECRET_ENC_KEY) does not fix itself in a
+  // second, so it must not be an "unexpected" error: those are never committed and are redelivered
+  // every second, which blocked EVERY delivery behind it on the same Kafka partition (found in M5).
+  // Deferred instead: no attempt used, nothing lost, delivered once the secret or key is fixed.
   const secrets = await loadSigningSecrets(deps.pool, ctx.endpointId, ctx.tenantId, deps.secretKey);
-  if (secrets.length === 0)
-    throw new Error(`endpoint ${ctx.endpointId} has no active signing secret`);
+  if (secrets === null) return defer('secret_unavailable', now() + SECRET_RECHECK_MS);
   const event = await loadEvent(deps.pool, ctx.eventId, ctx.tenantId);
   if (!event) throw new Error(`event ${ctx.eventId} of delivery ${ctx.deliveryId} not found`);
   const body = serializeWebhookBody(event); // serialised ONCE: these bytes are signed and sent
