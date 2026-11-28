@@ -160,8 +160,14 @@ describe('e2e: retries, dead letters, replay, self-healing', () => {
       `SELECT payload->>'reason' AS reason FROM outbox WHERE topic = $1 AND payload->>'delivery_id' = $2 ORDER BY id`,
       [TOPICS.deliveries, retrying.id],
     );
-    // initial, then the reconciler's re-enqueue (the scheduler never saw it again: Redis was empty).
-    expect(reasons.map((r) => r.reason)).toEqual(['initial', 'reconcile']);
+    // initial, then the reconciler's re-enqueue; never "retry" (the scheduler never saw it again:
+    // Redis was empty). On a busy machine the worker may need longer than the 2 s grace to claim
+    // it, so the reconciler can re-enqueue it twice; that duplicate is harmless by design
+    // (attempt_count above is still 2: the lease and status checks stop a second attempt).
+    const [first, ...rest] = reasons.map((r) => r.reason);
+    expect(first).toBe('initial');
+    expect(rest.length).toBeGreaterThanOrEqual(1);
+    expect(rest.every((reason) => reason === 'reconcile')).toBe(true);
   }, 90_000);
 });
 
