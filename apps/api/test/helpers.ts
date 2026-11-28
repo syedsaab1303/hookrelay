@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import {
   createLogger,
   createPool,
@@ -16,6 +17,11 @@ import { createTenant } from '../src/services/tenants';
 
 export const silentLogger = (): Logger => createLogger({ service: 'api-test', level: 'silent' });
 
+/** Encryption key used by test apps, so tests can decrypt what the API stored. */
+export const TEST_SECRET_KEY: Buffer = randomBytes(32);
+/** Integration tests may register http://127.0.0.1 endpoints, like local development. */
+export const TEST_DEV_ALLOW_HOSTS = ['127.0.0.1'];
+
 /**
  * A pool that points nowhere. pg connects lazily, so unit tests that never query are fine;
  * a test that accidentally queries fails loudly instead of touching a real database.
@@ -30,6 +36,7 @@ export function buildUnitApp(overrides: Partial<AppDeps> = {}): FastifyInstance 
   return buildApp({
     logger: silentLogger(),
     pool: unreachablePool(),
+    endpointSecurity: { secretKey: TEST_SECRET_KEY, devAllowHosts: TEST_DEV_ALLOW_HOSTS },
     readinessChecks: [],
     readinessTimeoutMs: 50,
     ...overrides,
@@ -45,7 +52,13 @@ export function integrationPool(): Pool {
 }
 
 export function buildIntegrationApp(pool: Pool): FastifyInstance {
-  return buildApp({ logger: silentLogger(), pool, readinessChecks: [], readinessTimeoutMs: 2_000 });
+  return buildApp({
+    logger: silentLogger(),
+    pool,
+    endpointSecurity: { secretKey: TEST_SECRET_KEY, devAllowHosts: TEST_DEV_ALLOW_HOSTS },
+    readinessChecks: [],
+    readinessTimeoutMs: 2_000,
+  });
 }
 
 export interface TestTenant {

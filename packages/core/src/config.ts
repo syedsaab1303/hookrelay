@@ -12,16 +12,26 @@ export const logLevelSchema = z
   .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
   .default('info');
 
-/** Comma-separated list, e.g. "kafka1:9092,kafka2:9092". */
-const csvSchema = z
+/** Comma-separated list, e.g. "kafka1:9092,kafka2:9092". May be empty. */
+export const csvListSchema = z.string().transform((value) =>
+  value
+    .split(',')
+    .map((item) => item.trim())
+    .filter((item) => item.length > 0),
+);
+
+/** Comma-separated list with at least one item. */
+const csvSchema = csvListSchema.pipe(z.array(z.string()).min(1));
+
+/**
+ * A 32-byte key given as base64 (for AES-256). Generate one with `pnpm init:env`, or:
+ *   node -e "console.log(require('crypto').randomBytes(32).toString('base64'))"
+ */
+export const encryptionKeySchema = z
   .string()
-  .transform((value) =>
-    value
-      .split(',')
-      .map((item) => item.trim())
-      .filter((item) => item.length > 0),
-  )
-  .pipe(z.array(z.string()).min(1));
+  .regex(/^[A-Za-z0-9+/]+={0,2}$/, 'must be base64')
+  .transform((value) => Buffer.from(value, 'base64'))
+  .refine((key) => key.length === 32, 'must decode to exactly 32 bytes (run `pnpm init:env`)');
 
 /** Variables shared by every HookRelay process. */
 export const baseConfigSchema = z.object({

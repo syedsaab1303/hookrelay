@@ -164,6 +164,36 @@ trade-offs, and when I would choose differently. Newest milestone at the bottom.
 - The cursor stores `created_at::text` (microseconds), not a JS Date (milliseconds): rounding to
   milliseconds would silently skip rows created within the same millisecond.
 
+### ADR-016: Signing secrets encrypted at rest with AES-256-GCM
+
+- **Context:** unlike API keys, signing secrets cannot be hashed: the worker needs the plaintext to
+  compute HMAC signatures (M2). So they are encrypted, and the key lives outside the database.
+- **Choice:** AES-256-GCM (authenticated: tampering makes decryption fail), a fresh 12-byte IV per
+  encryption, stored as `iv | tag | ciphertext` in `endpoint_secrets.secret_enc`. The AAD is
+  `endpoint_secret:<endpoint_id>`, so a ciphertext copied into another endpoint's row does not
+  decrypt. Key: `SECRET_ENC_KEY` (32 bytes, base64), generated locally by `pnpm init:env`.
+- **Trade-offs:** whoever has both the database and the env key can read the secrets. There is no
+  key id in the stored bytes yet, so rotating `SECRET_ENC_KEY` means re-encrypting every row.
+- **Differently when (production):** envelope encryption with a KMS (AWS KMS / GCP KMS / Vault): a
+  per-row data key encrypted by a KMS master key, a key id stored with each row, audited key use.
+
+### ADR-017: Strict request bodies
+
+- Request bodies use `z.strictObject`: an unknown field is a 400, not silently dropped. A client that
+  sends `tenant_id` (or a typo like `timeout` for `timeout_ms`) finds out immediately, and nothing a
+  caller sends can be mistaken for trusted input.
+
+### ADR-018: Endpoint URL rules now, IP checks in M4
+
+- On create/update: https only; no username/password; at most 2048 characters; port 443 or 80.
+  `SSRF_DEV_ALLOW_HOSTS` (empty by default, `127.0.0.1,localhost,mock-receiver` in `.env.example`)
+  may use http and any port, for the mock receiver. The URL is stored normalised (`URL.href`).
+- Not yet: resolving the host and blocking private, loopback and metadata addresses, at
+  registration and again on every delivery (DNS can change). That is the SSRF guard (M4). Until it
+  lands, `https://10.0.0.5/` passes registration, so between M2 (first real deliveries) and M4 the
+  project must only run locally. The gap closes before any SSRF claim goes on the resume.
+- Audit entries for endpoints record the host only, because a full URL can carry tokens.
+
 ---
 
 ## Open questions for the owner

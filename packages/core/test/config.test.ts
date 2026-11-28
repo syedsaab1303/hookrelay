@@ -1,6 +1,12 @@
 import { describe, expect, it } from '@jest/globals';
 import { z } from 'zod';
-import { baseConfigSchema, ConfigError, loadConfig, portSchema } from '../src/config';
+import {
+  baseConfigSchema,
+  ConfigError,
+  encryptionKeySchema,
+  loadConfig,
+  portSchema,
+} from '../src/config';
 
 const validEnv = {
   DATABASE_URL: 'postgres://user:pass@localhost:5432/db',
@@ -68,6 +74,17 @@ describe('loadConfig', () => {
     expect(loadConfig(apiSchema, validEnv).API_PORT).toBe(3000);
     expect(loadConfig(apiSchema, { ...validEnv, API_PORT: '8080' }).API_PORT).toBe(8080);
     expect(() => loadConfig(apiSchema, { ...validEnv, API_PORT: '70000' })).toThrow(ConfigError);
+  });
+
+  it('validates an encryption key: base64 that decodes to exactly 32 bytes', () => {
+    const schema = z.object({ KEY: encryptionKeySchema });
+    const good = Buffer.alloc(32, 7).toString('base64');
+
+    expect(loadConfig(schema, { KEY: good }).KEY).toHaveLength(32);
+    expect(configErrorMessage(() => loadConfig(schema, { KEY: 'short' }))).toContain('KEY');
+    expect(
+      configErrorMessage(() => loadConfig(schema, { KEY: Buffer.alloc(16).toString('base64') })),
+    ).toContain('32 bytes');
   });
 
   it('returns a frozen object', () => {

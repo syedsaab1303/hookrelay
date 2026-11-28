@@ -10,6 +10,7 @@
     "node": ">=24 <25"
   },
   "scripts": {
+    "init:env": "node scripts/init-env.mjs",
     "dev": "pnpm --parallel --filter \"./apps/*\" dev",
     "build": "pnpm -r build",
     "lint": "eslint . && prettier --check .",

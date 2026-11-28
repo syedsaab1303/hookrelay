@@ -37,8 +37,11 @@ export const meResponseSchema = z.object({
 });
 export type MeResponse = z.output<typeof meResponseSchema>;
 
+// Request bodies are strict: an unknown field (for example a `tenant_id` someone tries to sneak in)
+// is a 400, not silently ignored.
+
 // API keys
-export const createApiKeyBodySchema = z.object({
+export const createApiKeyBodySchema = z.strictObject({
   name: z.string().trim().min(1).max(100),
   role: roleSchema,
 });
@@ -59,5 +62,70 @@ export const createdApiKeySchema = apiKeySchema.extend({ key: z.string() });
 
 export const apiKeyListSchema = z.object({
   data: z.array(apiKeySchema),
+  next_cursor: z.string().nullable(),
+});
+
+// Endpoints
+
+/** `*` matches every event type; otherwise names like `order.created`. */
+export const eventTypeSchema = z
+  .string()
+  .min(1)
+  .max(100)
+  .regex(/^(\*|[A-Za-z0-9_.:-]+)$/, 'must be * or letters, digits and _ . : -');
+
+export const endpointStatusSchema = z.enum(['active', 'paused']);
+
+/** Field rules shared by create and update. Limits match the CHECK constraints in the schema. */
+const endpointFields = {
+  url: z.string().trim().min(1).max(2048),
+  description: z.string().trim().max(500).nullable(),
+  event_types: z.array(eventTypeSchema).min(1).max(50),
+  rate_limit_per_sec: z.number().int().min(1).max(1000),
+  rate_limit_burst: z.number().int().min(1).max(5000),
+  timeout_ms: z.number().int().min(1000).max(30_000),
+};
+
+export const createEndpointBodySchema = z.strictObject({
+  url: endpointFields.url,
+  description: endpointFields.description.optional(),
+  event_types: endpointFields.event_types.default(['*']),
+  rate_limit_per_sec: endpointFields.rate_limit_per_sec.default(10),
+  rate_limit_burst: endpointFields.rate_limit_burst.default(20),
+  timeout_ms: endpointFields.timeout_ms.default(10_000),
+});
+export type CreateEndpointInput = z.output<typeof createEndpointBodySchema>;
+
+export const updateEndpointBodySchema = z
+  .strictObject(endpointFields)
+  .partial()
+  .refine((patch) => Object.keys(patch).length > 0, 'at least one field is required');
+export type UpdateEndpointInput = z.output<typeof updateEndpointBodySchema>;
+
+export const endpointSchema = z.object({
+  id: z.uuid(),
+  url: z.string(),
+  description: z.string().nullable(),
+  event_types: z.array(z.string()),
+  status: endpointStatusSchema,
+  rate_limit_per_sec: z.number().int(),
+  rate_limit_burst: z.number().int(),
+  timeout_ms: z.number().int(),
+  pause_reason: z.string().nullable(),
+  paused_at: nullableIsoDate,
+  created_at: isoDate,
+  updated_at: isoDate,
+});
+export type Endpoint = z.output<typeof endpointSchema>;
+
+/** The only response that ever contains the signing secret. */
+export const createdEndpointSchema = endpointSchema.extend({ signing_secret: z.string() });
+
+export const endpointListQuerySchema = paginationQuerySchema.extend({
+  status: endpointStatusSchema.optional(),
+});
+
+export const endpointListSchema = z.object({
+  data: z.array(endpointSchema),
   next_cursor: z.string().nullable(),
 });

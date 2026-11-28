@@ -6,7 +6,7 @@ import {
   paginationQuerySchema,
 } from '@hookrelay/core';
 import type { FastifyInstance } from 'fastify';
-import { getAuth } from '../auth';
+import { actorOf, getAuth } from '../auth';
 import { notFound } from '../errors';
 import { createApiKey, listApiKeys, revokeApiKey } from '../services/api-keys';
 import type { ZodTypeProvider } from '../zod';
@@ -23,11 +23,7 @@ export function registerApiKeyRoutes(app: FastifyInstance): void {
     },
     async (request, reply) => {
       const auth = getAuth(request);
-      const created = await createApiKey(
-        auth.tenant,
-        { keyId: auth.keyId, role: auth.role },
-        request.body,
-      );
+      const created = await createApiKey(auth.tenant, actorOf(auth), request.body);
       return reply.code(201).send(created);
     },
   );
@@ -49,11 +45,7 @@ export function registerApiKeyRoutes(app: FastifyInstance): void {
     { config: { auth: 'admin:manage' }, schema: { params: idParamsSchema } },
     async (request, reply) => {
       const auth = getAuth(request);
-      const found = await revokeApiKey(
-        auth.tenant,
-        { keyId: auth.keyId, role: auth.role },
-        request.params.id,
-      );
+      const found = await revokeApiKey(auth.tenant, actorOf(auth), request.params.id);
       if (!found) throw notFound('API key');
       return reply.code(204).send();
     },

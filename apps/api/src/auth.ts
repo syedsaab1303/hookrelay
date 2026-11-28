@@ -14,6 +14,7 @@ import {
 } from '@hookrelay/core';
 import type { FastifyInstance, FastifyRequest } from 'fastify';
 import { forbidden, unauthorized } from './errors';
+import type { Actor } from './services/audit';
 
 /** Who is calling. Built only from the API key row, never from anything the caller sends. */
 export interface AuthContext {
@@ -135,4 +136,9 @@ export function getAuth(request: FastifyRequest): AuthContext {
     throw new Error('getAuth() called on a route without config.auth');
   }
   return request.authContext;
+}
+
+/** The audit-log actor for a request: which key, with which role. */
+export function actorOf(auth: AuthContext): Actor {
+  return { keyId: auth.keyId, role: auth.role };
 }

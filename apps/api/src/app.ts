@@ -11,8 +11,10 @@ import { installAuth } from './auth';
 import { HttpError } from './errors';
 import type { ReadinessCheck } from './readiness';
 import { registerApiKeyRoutes } from './routes/api-keys';
+import { registerEndpointRoutes } from './routes/endpoints';
 import { registerHealthRoutes } from './routes/health';
 import { registerMeRoutes } from './routes/me';
+import type { EndpointSecurity } from './services/endpoints';
 import { installZod } from './zod';
 
 export interface AppDeps {
@@ -20,6 +22,8 @@ export interface AppDeps {
   logger: FastifyBaseLogger;
   /** Used by auth and routes. The pool connects lazily, so tests that never query need no database. */
   pool: Pool;
+  /** Encryption key for signing secrets, and the dev-only http allowlist for endpoint URLs. */
+  endpointSecurity: EndpointSecurity;
   readinessChecks: readonly ReadinessCheck[];
   readinessTimeoutMs: number;
 }
@@ -76,6 +80,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
   registerMeRoutes(app);
   registerApiKeyRoutes(app);
+  registerEndpointRoutes(app, deps.endpointSecurity);
 
   return app;
 }

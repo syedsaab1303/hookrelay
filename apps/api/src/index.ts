@@ -34,6 +34,10 @@ async function main(): Promise<void> {
   const app = buildApp({
     logger,
     pool,
+    endpointSecurity: {
+      secretKey: config.SECRET_ENC_KEY,
+      devAllowHosts: config.SSRF_DEV_ALLOW_HOSTS,
+    },
     readinessTimeoutMs: config.READINESS_TIMEOUT_MS,
     readinessChecks: [
       postgresCheck(pool),

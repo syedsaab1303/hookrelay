@@ -1,16 +1,26 @@
-import { baseConfigSchema, createPool, loadConfig, ROLES, TenantScope } from '@hookrelay/core';
+import { createPool, loadConfig, ROLES, TenantScope } from '@hookrelay/core';
+import { z } from 'zod';
+import { apiConfigSchema } from '../config';
 import { createApiKey } from '../services/api-keys';
 import { SYSTEM_ACTOR } from '../services/audit';
+import { createEndpoint } from '../services/endpoints';
 import { createTenant } from '../services/tenants';
 
+const seedConfigSchema = apiConfigSchema
+  .pick({ DATABASE_URL: true, SECRET_ENC_KEY: true, SSRF_DEV_ALLOW_HOSTS: true })
+  .extend({
+    /** Where the demo endpoints point. The mock receiver listens on port 4000 in development. */
+    SEED_RECEIVER_URL: z.url().default('http://127.0.0.1:4000'),
+  });
+
 /**
- * `pnpm seed`: creates a fresh demo tenant with one API key per role and prints the keys once.
+ * `pnpm seed`: creates a fresh demo tenant with one API key per role and two endpoints that point
+ * at the mock receiver, and prints the keys and signing secrets once.
  * There are no user accounts (non-goal), so this is how the first keys come to exist.
  * Each run creates a new tenant, which is also handy for trying tenant isolation by hand.
- * (Part 1.2 adds two demo endpoints pointing at the mock receiver.)
  */
 async function main(): Promise<void> {
-  const config = loadConfig(baseConfigSchema.pick({ DATABASE_URL: true }));
+  const config = loadConfig(seedConfigSchema);
   const pool = createPool(config.DATABASE_URL, {
     applicationName: 'hookrelay-seed',
     onError: () => {},
@@ -21,21 +31,55 @@ async function main(): Promise<void> {
     const tenant = await createTenant(pool, `Demo tenant ${stamp}`);
     const scope = new TenantScope(tenant.id, pool);
 
-    const keys: { role: string; key: string }[] = [];
+    const keys: string[] = [];
     for (const role of ROLES) {
       const created = await createApiKey(scope, SYSTEM_ACTOR, { name: `demo-${role}`, role });
-      keys.push({ role, key: created.key });
+      keys.push(`  ${role.padEnd(9)} ${created.key}`);
     }
 
-    // Printed on purpose: this is the only time these keys are visible. They are not logged.
+    const security = {
+      secretKey: config.SECRET_ENC_KEY,
+      devAllowHosts: config.SSRF_DEV_ALLOW_HOSTS,
+    };
+    const base = config.SEED_RECEIVER_URL.replace(/\/$/, '');
+    const demoEndpoints = [
+      { name: 'alpha', event_types: ['*'] },
+      { name: 'beta', event_types: ['order.created', 'order.paid'] },
+    ];
+    const endpoints: string[] = [];
+    for (const demo of demoEndpoints) {
+      const created = await createEndpoint(
+        scope,
+        SYSTEM_ACTOR,
+        {
+          url: `${base}/hook/${demo.name}`,
+          description: `Demo endpoint ${demo.name} (mock receiver)`,
+          event_types: demo.event_types,
+          rate_limit_per_sec: 10,
+          rate_limit_burst: 20,
+          timeout_ms: 10_000,
+        },
+        security,
+      );
+      endpoints.push(
+        `  ${demo.name.padEnd(6)} ${created.url}  [${created.event_types.join(', ')}]`,
+        `         id ${created.id}`,
+        `         signing secret ${created.signing_secret}`,
+      );
+    }
+
+    // Printed on purpose: this is the only time these values are visible. They are not logged.
     const lines = [
       '',
       `Tenant: ${tenant.name} (${tenant.id})`,
       '',
       'API keys (shown once, store them now):',
-      ...keys.map(({ role, key }) => `  ${role.padEnd(9)} ${key}`),
+      ...keys,
       '',
-      'Try:  curl -H "Authorization: Bearer <admin key>" http://127.0.0.1:3000/v1/me',
+      'Endpoints (signing secrets shown once):',
+      ...endpoints,
+      '',
+      'Try:  curl.exe -H "Authorization: Bearer <paste the viewer key>" http://127.0.0.1:3000/v1/endpoints',
       '',
     ];
     process.stdout.write(lines.join('\n'));

@@ -41,18 +41,21 @@ the reconciler rebuilds the work from PostgreSQL.
 Requirements: Node.js 24, pnpm 12 (`npm i -g pnpm@12.20.0`), Docker with Compose v2.
 
 ```bash
-cp .env.example .env              # local settings (never committed)
-docker compose up -d --wait       # Postgres, Redis, Kafka (topics created), Prometheus
 pnpm install
+pnpm init:env                     # creates .env (never committed) and generates SECRET_ENC_KEY
+docker compose up -d --wait       # Postgres, Redis, Kafka (topics created), Prometheus
 pnpm migrate                      # apply SQL migrations
+pnpm seed                         # demo tenant: one API key per role + 2 endpoints (printed once)
 pnpm dev                          # api on http://127.0.0.1:3000
 ```
 
-Check it:
+Check it (on Windows PowerShell type `curl.exe`, not `curl`):
 
 ```bash
 curl http://127.0.0.1:3000/healthz   # {"status":"ok"}
 curl http://127.0.0.1:3000/readyz    # {"status":"ok","checks":{"postgres":"ok","redis":"ok","kafka":"ok"}}
+curl -H "Authorization: Bearer hr_live_..." http://127.0.0.1:3000/v1/me          # paste a key from pnpm seed
+curl -H "Authorization: Bearer hr_live_..." http://127.0.0.1:3000/v1/endpoints
 ```
 
 **Port already in use?** Another local project may hold 5432, 6379, 9094 or 9090. Change the
@@ -75,9 +78,11 @@ where another program can be listening (for example WSL's port relay), and conne
 | `pnpm build`                 | compile every package to `dist/`                             |
 | `pnpm migrate` / `:down`     | apply all pending migrations / roll back the latest one      |
 | `pnpm migrate:create <name>` | new SQL migration file in `infra/migrations`                 |
+| `pnpm init:env`              | create `.env`, or add variables missing from it              |
+| `pnpm seed`                  | new demo tenant with keys and endpoints                      |
 
-`test:e2e`, `seed`, `eval`, `eval:live` and `loadtest` exist but exit with a message until their
-milestone is built.
+`test:e2e`, `eval`, `eval:live` and `loadtest` exist but exit with a message until their milestone
+is built.
 
 ## Repository layout
 

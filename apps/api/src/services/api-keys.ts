@@ -1,6 +1,6 @@
-import { decodeCursor, generateApiKey, toPage, type Role, type TenantScope } from '@hookrelay/core';
-import { badRequest } from '../errors';
+import { generateApiKey, toPage, type Role, type TenantScope } from '@hookrelay/core';
 import { writeAudit, type Actor } from './audit';
+import { parseCursor } from './cursor';
 
 /** Row shape returned to routes. `key_hash` is deliberately never selected. */
 export interface ApiKeyRow {
@@ -47,10 +47,7 @@ export async function listApiKeys(
   scope: TenantScope,
   options: { limit: number; cursor?: string | undefined },
 ): Promise<{ page: ApiKeyRow[]; nextCursor: string | null }> {
-  const cursor = options.cursor === undefined ? null : decodeCursor(options.cursor);
-  if (options.cursor !== undefined && cursor === null) {
-    throw badRequest('invalid_cursor', 'cursor is not valid');
-  }
+  const cursor = parseCursor(options.cursor);
   const rows = await scope.query<ApiKeyRow>(
     `SELECT ${COLUMNS}
        FROM api_keys
