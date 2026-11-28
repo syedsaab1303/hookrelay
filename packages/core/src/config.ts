@@ -41,6 +41,8 @@ export const baseConfigSchema = z.object({
   REDIS_URL: z.url({ protocol: /^rediss?$/ }),
   KAFKA_BROKERS: csvSchema,
   KAFKA_CLIENT_ID: z.string().min(1).default('hookrelay'),
+  /** Prefix for every Redis key. Empty normally; tests use their own so they never touch dev data. */
+  REDIS_KEY_PREFIX: z.string().max(100).default(''),
 });
 
 export type BaseConfig = z.infer<typeof baseConfigSchema>;
