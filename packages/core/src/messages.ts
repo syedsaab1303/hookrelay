@@ -23,3 +23,32 @@ export const deliveryMessageSchema = z.object({
 });
 
 export type DeliveryMessage = z.infer<typeof deliveryMessageSchema>;
+
+export type ParsedDeliveryMessage =
+  { ok: true; message: DeliveryMessage } | { ok: false; error: string };
+
+/**
+ * Parses a raw Kafka message value. Never throws: an invalid message is reported, so the worker can
+ * move it to the dead-letter topic instead of crashing or retrying it forever (BUILD_SPEC 5.2 step 1).
+ */
+export function parseDeliveryMessage(raw: Buffer | null | undefined): ParsedDeliveryMessage {
+  if (raw === null || raw === undefined || raw.length === 0) {
+    return { ok: false, error: 'empty_message' };
+  }
+  let json: unknown;
+  try {
+    json = JSON.parse(raw.toString('utf8'));
+  } catch {
+    return { ok: false, error: 'invalid_json' };
+  }
+  const result = deliveryMessageSchema.safeParse(json);
+  if (!result.success) {
+    const issue = result.error.issues[0];
+    const where = issue?.path.join('.') || '(root)';
+    return {
+      ok: false,
+      error: `invalid_schema: ${where}: ${issue?.message ?? 'invalid'}`.slice(0, 200),
+    };
+  }
+  return { ok: true, message: result.data };
+}
