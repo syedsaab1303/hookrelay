@@ -9,6 +9,21 @@ export const TOPICS = {
 
 export type Kafka = KafkaJS.Kafka;
 export type KafkaAdmin = KafkaJS.Admin;
+export type KafkaProducer = KafkaJS.Producer;
+export type KafkaConsumer = KafkaJS.Consumer;
+
+/**
+ * Producer for the outbox relay:
+ * - `acks: -1` (all): `send` resolves only after the broker has stored the message durably;
+ * - `idempotent: true`: the broker drops duplicates caused by the producer's own network retries
+ *   (it does not stop duplicates from our relay crashing and re-sending; consumers handle those);
+ * - no auto-creating topics: a typo in a topic name is an error, not a new topic.
+ */
+export function createProducer(kafka: Kafka): KafkaProducer {
+  return kafka.producer({
+    kafkaJS: { idempotent: true, acks: -1, allowAutoTopicCreation: false },
+  });
+}
 
 export interface KafkaOptions {
   brokers: string[];

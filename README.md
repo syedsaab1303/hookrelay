@@ -8,8 +8,9 @@ and replay, per-endpoint rate limits and circuit breakers. PostgreSQL is the sou
 Kafka carries the work, Redis schedules and throttles. An AI agent helps debug failing endpoints,
 but can only _propose_ changes that a human approves.
 
-> **Status:** milestone **M0** (skeleton and infrastructure) is done. The delivery pipeline is built
-> milestone by milestone; see [the roadmap](#roadmap). Nothing below is claimed until its test passes.
+> **Status:** milestones **M0** (infrastructure) and **M1** (auth, RBAC, tenant isolation, ingest,
+> transactional outbox to Kafka) are done. Delivery to customer endpoints starts in M2; see
+> [the roadmap](#roadmap). Nothing below is claimed until its test passes.
 
 ## Architecture (target)
 
@@ -68,18 +69,18 @@ where another program can be listening (for example WSL's port relay), and conne
 
 ## Scripts
 
-| Command                      | What it does                                                 |
-| ---------------------------- | ------------------------------------------------------------ |
-| `pnpm dev`                   | api, worker and mock-receiver in watch mode (pretty logs)    |
-| `pnpm lint`                  | ESLint (type-aware) and Prettier check                       |
-| `pnpm typecheck`             | `tsc --noEmit` in every package                              |
-| `pnpm test`                  | unit tests (Jest, no Docker needed)                          |
-| `pnpm test:integration`      | migrations, then integration tests against the compose stack |
-| `pnpm build`                 | compile every package to `dist/`                             |
-| `pnpm migrate` / `:down`     | apply all pending migrations / roll back the latest one      |
-| `pnpm migrate:create <name>` | new SQL migration file in `infra/migrations`                 |
-| `pnpm init:env`              | create `.env`, or add variables missing from it              |
-| `pnpm seed`                  | new demo tenant with keys and endpoints                      |
+| Command                      | What it does                                              |
+| ---------------------------- | --------------------------------------------------------- |
+| `pnpm dev`                   | api, worker and mock-receiver in watch mode (pretty logs) |
+| `pnpm lint`                  | ESLint (type-aware) and Prettier check                    |
+| `pnpm typecheck`             | `tsc --noEmit` in every package                           |
+| `pnpm test`                  | unit tests (Jest, no Docker needed)                       |
+| `pnpm test:integration`      | integration tests on their own `hookrelay_test` database  |
+| `pnpm build`                 | compile every package to `dist/`                          |
+| `pnpm migrate` / `:down`     | apply all pending migrations / roll back the latest one   |
+| `pnpm migrate:create <name>` | new SQL migration file in `infra/migrations`              |
+| `pnpm init:env`              | create `.env`, or add variables missing from it           |
+| `pnpm seed`                  | new demo tenant with keys and endpoints                   |
 
 `test:e2e`, `eval`, `eval:live` and `loadtest` exist but exit with a message until their milestone
 is built.
@@ -108,7 +109,7 @@ compose stack.
 | Milestone | Scope                                                               | Status |
 | --------- | ------------------------------------------------------------------- | ------ |
 | M0        | Monorepo, tooling, compose stack, schema, health checks, CI         | done   |
-| M1        | API keys + RBAC, tenant scoping, endpoints CRUD, ingest, outbox     |        |
+| M1        | API keys + RBAC, tenant scoping, endpoints CRUD, ingest, outbox     | done   |
 | M2        | Kafka worker, lease claim, Standard Webhooks signing, mock receiver |        |
 | M3        | Backoff with jitter on a Redis ZSET, DLQ, replay, reconciler        |        |
 | M4        | Rate limiter, circuit breaker, SSRF guard, secret rotation          |        |

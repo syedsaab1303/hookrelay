@@ -15,3 +15,8 @@ if (existsSync(envFile)) {
     if (process.env[key] === undefined) process.env[key] = value;
   }
 }
+
+// Tests use their own database when one is configured, never the dev database.
+if (process.env.TEST_DATABASE_URL) {
+  process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
+}

@@ -12,8 +12,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # M0: lint, typecheck, unit tests and build.
-  # The integration job (compose test stack) is added in M1 with docker-compose.test.yml.
+  # Fast checks: no Docker needed.
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -46,3 +45,40 @@ jobs:
       - name: Dependency audit (non-blocking)
         run: pnpm audit --prod
         continue-on-error: true
+
+  # Real PostgreSQL, Redis and Kafka from docker-compose.test.yml.
+  integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      DATABASE_URL: postgres://hookrelay:hookrelay@127.0.0.1:55432/hookrelay
+      REDIS_URL: redis://127.0.0.1:56379
+      KAFKA_BROKERS: 127.0.0.1:59094
+      LOG_LEVEL: warn
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Start test stack
+        run: docker compose -f docker-compose.test.yml up -d --wait
+
+      # A fresh, throwaway key per run (masked in logs). Never a committed secret.
+      - name: Generate SECRET_ENC_KEY
+        run: |
+          key="$(openssl rand -base64 32)"
+          echo "::add-mask::$key"
+          echo "SECRET_ENC_KEY=$key" >> "$GITHUB_ENV"
+
+      - name: Integration tests
+        run: pnpm test:integration
+
+      - name: Stack logs on failure
+        if: failure()
+        run: docker compose -f docker-compose.test.yml logs --tail 200

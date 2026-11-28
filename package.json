@@ -17,7 +17,7 @@
     "format": "prettier --write .",
     "typecheck": "pnpm -r typecheck",
     "test": "jest --selectProjects unit",
-    "test:integration": "node scripts/migrate.mjs up && jest --selectProjects integration --runInBand",
+    "test:integration": "node scripts/migrate.mjs up --test && jest --selectProjects integration --runInBand",
     "test:e2e": "node scripts/not-yet.mjs test:e2e M2",
     "migrate": "node scripts/migrate.mjs up",
     "migrate:down": "node scripts/migrate.mjs down",

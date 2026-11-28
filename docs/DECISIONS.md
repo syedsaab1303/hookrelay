@@ -234,6 +234,31 @@ trade-offs, and when I would choose differently. Newest milestone at the bottom.
 - Note for M2: `jsonb` does not keep key order, so the delivered body is the stored JSON
   re-serialised once. We sign exactly the bytes we send.
 
+### ADR-022: Outbox relay with FOR UPDATE SKIP LOCKED
+
+- Each batch is one transaction:
+  `SELECT ... WHERE published_at IS NULL ORDER BY id LIMIT 100 FOR UPDATE SKIP LOCKED`, publish to
+  Kafka and wait for acks, `UPDATE ... SET published_at = now()`, COMMIT. Rows another relay holds are skipped, not waited for, so any number of workers can run
+  the loop without leader election.
+- **Crash between publish and mark:** the transaction rolls back and the rows are published again:
+  duplicates, never loss (integration test: crash after publish, then every message is in Kafka
+  exactly twice). Consumers must therefore be idempotent (M2).
+- Producer: `acks: -1` (all) and `idempotent: true`. Idempotence only removes duplicates from the
+  producer's own retries, not from a relay that crashed and re-sent; that is still the consumer's job.
+- The DB transaction stays open during the Kafka round-trip (milliseconds). That holds a connection
+  and row locks briefly; acceptable at this scale.
+- Published rows older than 24 h are deleted once a minute, at most 1000 per run.
+- **Differently when:** high volume or strict latency: CDC (Debezium) reading the WAL instead of polling.
+
+### ADR-023: Integration tests get their own database; CI uses a throwaway stack
+
+- Found the hard way: a `pnpm dev` worker relaying the same outbox as a test made the SKIP LOCKED test
+  fail (the dev worker took the rows during the test). Locally, integration tests now use
+  `TEST_DATABASE_URL` (`hookrelay_test`, created and migrated by `pnpm test:integration`), so they never
+  share rows with a running dev worker or clutter dev data. Relay tests also use a private Kafka topic.
+- CI starts `docker-compose.test.yml` (own project name and ports, Postgres on tmpfs) and runs
+  `pnpm test:integration` against it with a per-run random `SECRET_ENC_KEY`.
+
 ---
 
 ## Open questions for the owner
