@@ -1,0 +1,13 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: system-ui, -apple-system, 'Segoe UI', sans-serif;
+}
+
+/* Chart colours (validated for colour-blind separation: blue vs red, see docs/DECISIONS.md ADR-045). */
+:root {
+  --chart-succeeded: #257de0;
+  --chart-failed: #dc3c3d;
+  --chart-grid: #e7e7e7;
+  --chart-axis: #c2c2c2;
+}

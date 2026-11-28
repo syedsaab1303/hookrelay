@@ -4,10 +4,11 @@ import comments from '@eslint-community/eslint-plugin-eslint-comments/configs';
 import prettier from 'eslint-config-prettier';
 import { defineConfig, globalIgnores } from 'eslint/config';
 import globals from 'globals';
+import reactHooks from 'eslint-plugin-react-hooks';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig(
-  globalIgnores(['**/dist/', '**/coverage/', 'web/']),
+  globalIgnores(['**/dist/', '**/coverage/']),
 
   eslint.configs.recommended,
   tseslint.configs.recommendedTypeChecked,
@@ -37,6 +38,33 @@ export default defineConfig(
       '@typescript-eslint/require-await': 'off',
       // Logs go through pino, never console.
       'no-console': 'error',
+    },
+  },
+
+  // The React dashboard (M5): browser code, hooks rules, and TYPES ONLY from the backend.
+  {
+    files: ['web/**/*.{ts,tsx}'],
+    extends: [reactHooks.configs.flat.recommended],
+    languageOptions: { globals: globals.browser },
+    rules: {
+      'react-hooks/exhaustive-deps': 'error',
+      '@typescript-eslint/no-restricted-imports': [
+        'error',
+        {
+          paths: [
+            {
+              name: '@hookrelay/core/schemas',
+              allowTypeImports: true,
+              message: 'The dashboard imports only types from the backend (BUILD_SPEC 8.1).',
+            },
+            {
+              name: '@hookrelay/core',
+              message:
+                'Use `import type` from @hookrelay/core/schemas (no Node code in the browser).',
+            },
+          ],
+        },
+      ],
     },
   },
 

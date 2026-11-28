@@ -11,7 +11,7 @@
   },
   "scripts": {
     "init:env": "node scripts/init-env.mjs",
-    "dev": "pnpm --parallel --filter \"./apps/*\" dev",
+    "dev": "pnpm --parallel --filter \"./apps/*\" --filter ./web dev",
     "build": "pnpm -r build",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
@@ -36,6 +36,7 @@
     "@types/node": "24.19.2",
     "eslint": "10.14.0",
     "eslint-config-prettier": "10.1.8",
+    "eslint-plugin-react-hooks": "7.1.1",
     "globals": "17.14.0",
     "jest": "30.5.2",
     "node-pg-migrate": "9.0.0",
