@@ -74,3 +74,16 @@
 - Secret rotation with an overlap window (two signatures), endpoint health, test events.
 - Why it matters: a webhook platform calls URLs chosen by strangers, at volume. These are the
   controls that keep it from being turned into a weapon or from flattening a small customer.
+
+## M5: React dashboard
+
+- `web/`: React + Vite + TanStack Query + Tailwind. Screens: login (paste an API key), overview
+  (tiles, attempts per minute, latest failures), endpoints (create, edit, pause/resume, test event,
+  bulk replay, rotate secret), events (filters, send form), deliveries (attempt timeline with the
+  wait before each attempt, "why delayed?"), dead letters (select + replay), settings (keys, audit).
+- The one thing to explain: the server enforces every permission. `GET /v1/me` sends the role's
+  capabilities and the UI hides buttons from them, but that only avoids offering a 403.
+- New API for it: `/v1/stats`, `/v1/audit-log`, `capabilities` in `/v1/me`, `defer_reason`.
+- A real bug surfaced: one delivery whose secret could not be decrypted was retried every second
+  without committing, and blocked its whole Kafka partition. Now it is deferred (ADR-043).
+- Same origin everywhere (Vite proxy in dev, nginx in compose), so there is no CORS to configure.

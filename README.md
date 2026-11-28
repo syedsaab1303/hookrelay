@@ -8,10 +8,10 @@ and replay, per-endpoint rate limits and circuit breakers. PostgreSQL is the sou
 Kafka carries the work, Redis schedules and throttles. An AI agent helps debug failing endpoints,
 but can only _propose_ changes that a human approves.
 
-> **Status:** **M0-M4** are done: auth, RBAC and tenant isolation; ingest with a transactional outbox;
+> **Status:** **M0-M5** are done: auth, RBAC and tenant isolation; ingest with a transactional outbox;
 > a Kafka worker with lease claims and Standard Webhooks signing; retries with jittered backoff on a
 > Redis sorted set, a dead-letter queue, replay and a self-healing reconciler; per-endpoint rate
-> limits, circuit breakers and an SSRF guard. Next: the dashboard (M5) and the AI agent (M6). See
+> limits, circuit breakers and an SSRF guard; a thin React dashboard. Next: the AI agent (M6). See
 > [the roadmap](#roadmap). Nothing below is claimed until its test passes.
 
 ## Architecture (target)
@@ -49,8 +49,14 @@ pnpm init:env                     # creates .env (never committed) and generates
 docker compose up -d --wait       # Postgres, Redis, Kafka (topics created), Prometheus
 pnpm migrate                      # apply SQL migrations
 pnpm seed                         # demo tenant: one API key per role + 2 endpoints (printed once)
-pnpm dev                          # api :3000, worker, mock receiver :4000
+pnpm dev                          # api :3000, worker, mock receiver :4000, dashboard :5173
 ```
+
+Open the dashboard at http://127.0.0.1:5173 and paste a key from `pnpm seed` (admin, operator or
+viewer: each role sees only the buttons it may use; the API enforces the same rules on every call).
+The same dashboard as a container (nginx serving the production build, proxying `/v1` to the API on
+your machine): `docker compose --profile web up -d --wait --build`, then http://127.0.0.1:8080
+(`WEB_HOST_PORT` in `.env` if 8080 is taken).
 
 `pnpm seed` also gives the mock receiver each demo endpoint's signing secret (when it is running), so
 it can verify signatures. Its control page, http://127.0.0.1:4000, shows every webhook it received,
@@ -78,19 +84,20 @@ where another program can be listening (for example WSL's port relay), and conne
 
 ## Scripts
 
-| Command                      | What it does                                              |
-| ---------------------------- | --------------------------------------------------------- |
-| `pnpm dev`                   | api, worker and mock-receiver in watch mode (pretty logs) |
-| `pnpm lint`                  | ESLint (type-aware) and Prettier check                    |
-| `pnpm typecheck`             | `tsc --noEmit` in every package                           |
-| `pnpm test`                  | unit tests (Jest, no Docker needed)                       |
-| `pnpm test:integration`      | integration tests on their own `hookrelay_test` database  |
-| `pnpm test:e2e`              | real api, worker and receiver processes, fresh database   |
-| `pnpm build`                 | compile every package to `dist/`                          |
-| `pnpm migrate` / `:down`     | apply all pending migrations / roll back the latest one   |
-| `pnpm migrate:create <name>` | new SQL migration file in `infra/migrations`              |
-| `pnpm init:env`              | create `.env`, or add variables missing from it           |
-| `pnpm seed`                  | new demo tenant with keys and endpoints                   |
+| Command                      | What it does                                             |
+| ---------------------------- | -------------------------------------------------------- |
+| `pnpm dev`                   | api, worker, mock-receiver and dashboard in watch mode   |
+| `pnpm lint`                  | ESLint (type-aware) and Prettier check                   |
+| `pnpm typecheck`             | `tsc --noEmit` in every package                          |
+| `pnpm test`                  | unit tests (Jest, no Docker needed)                      |
+| `pnpm test:integration`      | integration tests on their own `hookrelay_test` database |
+| `pnpm test:e2e`              | real api, worker and receiver processes, fresh database  |
+| `pnpm --filter web test`     | dashboard tests (Vitest + React Testing Library)         |
+| `pnpm build`                 | compile every package to `dist/`                         |
+| `pnpm migrate` / `:down`     | apply all pending migrations / roll back the latest one  |
+| `pnpm migrate:create <name>` | new SQL migration file in `infra/migrations`             |
+| `pnpm init:env`              | create `.env`, or add variables missing from it          |
+| `pnpm seed`                  | new demo tenant with keys and endpoints                  |
 
 `eval`, `eval:live` and `loadtest` exist but exit with a message until their milestone is built.
 
@@ -103,6 +110,7 @@ apps/
   mock-receiver/  fake customer endpoint: verifies signatures, dedupes, failure modes
 packages/
   core/           shared: config, logger, db, Redis/Kafka clients, signing, schemas
+web/              React dashboard (Vite); nginx image in web/Dockerfile
 e2e/              end-to-end tests that run the apps as real processes
 infra/
   migrations/     plain SQL migrations
@@ -112,7 +120,8 @@ docs/             decisions, learning log, interview notes, backlog
 ```
 
 Tests live next to each package in `test/`: `*.test.ts` are unit tests, `*.int.test.ts` need the
-compose stack, and `e2e/test/*.e2e.test.ts` start the apps as processes against it.
+compose stack, and `e2e/test/*.e2e.test.ts` start the apps as processes against it. `web/` uses
+Vitest instead of Jest because it is Vite's native runner (same config, same transforms).
 
 ## Roadmap
 
@@ -123,7 +132,7 @@ compose stack, and `e2e/test/*.e2e.test.ts` start the apps as processes against 
 | M2        | Kafka worker, lease claim, Standard Webhooks signing, mock receiver | done   |
 | M3        | Backoff with jitter on a Redis ZSET, DLQ, replay, reconciler        | done   |
 | M4        | Rate limiter, circuit breaker, SSRF guard, secret rotation          | done   |
-| M5        | React dashboard                                                     |        |
+| M5        | React dashboard                                                     | done   |
 | M6        | AI debugging agent with approvals, limits, audit trail and evals    |        |
 | M7        | Metrics, chaos scripts, load test, docs                             |        |
 

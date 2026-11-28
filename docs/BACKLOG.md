@@ -14,3 +14,9 @@ Ideas that are out of scope for now (BUILD_SPEC 1.1: new ideas go here, not into
   delivery race for the next token; cuts the deferral churn through the outbox (ADR-036).
 - Commit Kafka offsets per batch (`eachBatch`) for throughput (ADR-024).
 - Persist the mock receiver's hook config (secrets, modes) across restarts.
+- Dashboard: success rate (1 h) in the endpoint list query instead of one health call per row (ADR-042).
+- Worker startup check: decrypt one known secret, so a wrong `SECRET_ENC_KEY` fails fast (ADR-043).
+- Store the request headers of each attempt (without the signature) instead of reconstructing them.
+- Dashboard login through server sessions or OIDC (HttpOnly cookies) instead of a pasted API key.
+- Code-split the dashboard bundle per screen (414 KB today, fine for an internal tool).
+- Clean up rows that old test runs left in the dev database (`tenants.name LIKE 'test %'`).

@@ -522,6 +522,86 @@ UPDATE ... FROM picked`), which PostgreSQL evaluates once.
 
 ---
 
+## M5: React dashboard
+
+### ADR-042: What the API added for the dashboard
+
+- `GET /v1/stats` (viewer+): events in 24 h, deliveries by status, finished attempts and success
+  rate (24 h), attempt latency p50/p95/p99 (`percentile_cont`, 24 h), endpoints by breaker state,
+  60 one-minute buckets (`generate_series`, so empty minutes are zeros) and the 10 newest failures.
+  Every query is tenant-scoped; windows use the database clock. New index
+  `delivery_attempts (tenant_id, started_at DESC)`.
+- `GET /v1/audit-log` (admin): newest first, keyset on the bigserial id (opaque base64url cursor,
+  forged cursor = 400). New index `audit_log (tenant_id, id DESC)`.
+- `GET /v1/me` now also returns `capabilities` (`capabilitiesOf(role)` from the RBAC table). The UI
+  shows or hides buttons from that list, so the role table exists once, on the server.
+- **Types only, from one place:** `@hookrelay/core` exports a `./schemas` subpath (zod schemas + rbac,
+  no Node code). `web/` imports it with `import type` only; an ESLint rule rejects value imports, and
+  a build check found no backend code in the bundle.
+- **Trade-off:** the endpoint list asks `/health` once per row for the success rate (N+1, fine for a
+  demo tenant). Backlog: add the rate to the list query.
+
+### ADR-043: `defer_reason`, and a poison message that blocked a Kafka partition (bug found in M5)
+
+- **Column:** `deliveries.defer_reason` (`breaker_open`, `rate_limited`, `secret_unavailable`), set
+  by a deferral, cleared by the next lease claim (`defer_reason = NULL` in the claim UPDATE). It
+  powers the "why delayed?" chip: deferred (no attempt used) vs backing off after a failed attempt.
+- **Bug:** testing the dashboard on the dev stack, a new demo endpoint's deliveries stayed `pending`.
+  The worker log showed one message failing every second with "unable to authenticate data": a
+  delivery of an old test tenant (written to the dev database by M1.3 integration tests, before they
+  got `hookrelay_test`) whose secret was encrypted with the test's random key. Undecryptable secret =
+  an "unexpected" error = never committed, redelivered every second (ADR-024) = **every delivery
+  behind it on partition 0 was blocked** (head-of-line blocking by one poison message).
+- **Fix:** no usable secret (none active, or GCM refuses it) is not transient, so it is no longer an
+  error: the delivery is **deferred** for 5 minutes (`secret_unavailable`, no attempt used, nothing
+  lost, an `error` log line for a human) and the message is committed. Database errors still block,
+  on purpose: then nothing can work anyway.
+- **Differently when:** a wrong `SECRET_ENC_KEY` on one worker in a fleet now defers deliveries that
+  a correct worker could send (until the 5-minute recheck lands on a good worker). A startup check
+  that decrypts one known secret would catch that earlier (backlog).
+
+### ADR-044: Dashboard login with an API key, kept in sessionStorage
+
+- The user pastes a key; `GET /v1/me` says tenant, role and capabilities. A key without `data:read`
+  (`ingest`) is refused by the UI. The key goes in `sessionStorage` (gone when the tab closes) and is
+  sent as a Bearer header by one `apiFetch` wrapper. Any 401 signs out and clears the query cache.
+- **Trade-off (XSS):** any script on the page can read sessionStorage. Mitigations: React escapes all
+  text (receiver snippets are shown as plain text), nginx sends a strict CSP (`script-src 'self'`, no
+  inline scripts, `frame-ancestors 'none'`). A real product would use server sessions or OIDC with
+  HttpOnly, SameSite cookies, so the browser never holds a long-lived secret.
+- **Hiding a button is not security:** the server checks the capability of every request; the UI
+  only avoids offering what would be a 403.
+
+### ADR-045: UI stack and tests
+
+- React 19.3, Vite 8, React Router 8 (plain library mode: `createBrowserRouter`), TanStack Query 5
+  (polling: 5 s lists, 3 s delivery detail), Tailwind 4 (Vite plugin, no config file). No component or
+  chart library: the per-minute chart is ~150 lines of SVG.
+- **Chart colours:** succeeded blue `#257de0`, failed red `#dc3c3d`. Green vs red failed a
+  colour-blindness check (deuteranopia ΔE 4.0, needs ≥ 8); blue vs red passes (ΔE 24.8). A legend with
+  totals, a hover/keyboard tooltip and a table view carry the values too.
+- **Tests:** Vitest (Vite's native runner) + React Testing Library + jsdom, `fetch` replaced by a fake
+  API that records calls. 7 tests: login, ingest key refused, 401 signs out, viewer sees no replay,
+  operator replay confirms then calls the right endpoint, "why delayed?", error state with request id.
+- **Version notes:** jsdom 29 (30+ requires Node 24.15; this machine has 24.11). Vite's `loadEnv()` on
+  the repo's `.env` picked up `NODE_ENV=development` and bundled React's development build (669 KB);
+  the config now reads only `API_PORT` (414 KB, 125 KB gzip).
+
+### ADR-046: Same origin through a proxy, in dev and in compose
+
+- **Dev:** `pnpm dev` also runs Vite on http://127.0.0.1:5173, proxying `/v1` to the API (port from
+  `API_PORT`). **Compose:** `docker compose --profile web up -d --wait --build` builds `web/Dockerfile`
+  (Node build stage, then `nginx:1.30.8-alpine`) and serves http://127.0.0.1:8080 (`WEB_HOST_PORT`);
+  nginx proxies `/v1` to `API_UPSTREAM` and falls back to `index.html` for client routes. One origin,
+  so no CORS configuration exists to get wrong.
+- The api still runs on the host (`pnpm dev`), so nginx reaches it through `host.docker.internal`
+  (verified with Docker Desktop on Windows, API bound to 127.0.0.1). The service is behind a compose
+  profile so the daily `docker compose up -d --wait` stays fast. Containers for api and worker: M7.
+- CI: lint, typecheck and build now include `web/`, a "Web tests" step runs Vitest, and a
+  `web-image` job builds the image, serves it and checks the SPA fallback and the `/v1` proxy.
+
+---
+
 ## Open questions for the owner
 
 - None blocking.
