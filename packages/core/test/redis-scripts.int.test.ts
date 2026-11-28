@@ -112,7 +112,15 @@ describe('Redis scripts', () => {
     it('two workers share one bucket: together they never exceed burst + rate', async () => {
       const endpoint = randomUUID();
       const limit = { ratePerSec: 20, burst: 5 };
+      // The bucket refills on Redis's clock (TIME), so the window is measured on that clock too.
+      // Docker Desktop's VM clock can step by hundreds of ms (seen: -615 ms, later +88 ms); a step
+      // inside a window measured on the host clock looked like extra tokens.
+      const redisNow = async () => {
+        const [seconds, micros] = await redis.time();
+        return Number(seconds) * 1000 + Number(micros) / 1000;
+      };
       const started = Date.now();
+      const redisStarted = await redisNow();
       let allowed = 0;
       // Both "workers" hammer the bucket for ~1 s.
       while (Date.now() - started < 1_000) {
@@ -122,7 +130,7 @@ describe('Redis scripts', () => {
         ]);
         allowed += decisions.filter((d) => d.allowed).length;
       }
-      const elapsed = (Date.now() - started) / 1000;
+      const elapsed = ((await redisNow()) - redisStarted) / 1000;
       expect(allowed).toBeGreaterThanOrEqual(limit.burst);
       expect(allowed).toBeLessThanOrEqual(limit.burst + Math.ceil(limit.ratePerSec * elapsed) + 1);
     });
