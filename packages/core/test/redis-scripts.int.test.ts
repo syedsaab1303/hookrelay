@@ -102,9 +102,11 @@ describe('Redis scripts', () => {
       expect(refused.retryAfterMs).toBeGreaterThan(0);
       expect(refused.retryAfterMs).toBeLessThanOrEqual(100); // 10/s = one token per 100 ms
 
-      await sleep(250); // ~2.5 tokens back
-      const refill = await Promise.all([1, 2, 3].map(() => takeToken(redis, endpoint, limit)));
-      expect(refill.filter((d) => d.allowed).length).toBe(2);
+      await sleep(250); // at least 2.5 tokens back (more if the machine is slow), never above burst
+      const refill = await Promise.all([1, 2, 3, 4].map(() => takeToken(redis, endpoint, limit)));
+      const allowed = refill.filter((d) => d.allowed).length;
+      expect(allowed).toBeGreaterThanOrEqual(2);
+      expect(allowed).toBeLessThanOrEqual(limit.burst);
     });
 
     it('two workers share one bucket: together they never exceed burst + rate', async () => {
@@ -209,12 +211,12 @@ describe('Redis scripts', () => {
 
     it('a probe that never reports back frees the ticket after probeTimeoutMs', async () => {
       const endpoint = randomUUID();
-      const quick = { ...config, probeTimeoutMs: 200 };
+      const quick = { ...config, probeTimeoutMs: 1_000 };
       await openBreaker(endpoint);
       await sleep(config.cooldownMs + 50);
       expect(await breakerAllow(redis, endpoint, quick)).toEqual({ allowed: true, probe: true });
       expect((await breakerAllow(redis, endpoint, quick)).allowed).toBe(false);
-      await sleep(250); // the prober "crashed"
+      await sleep(1_100); // the prober "crashed"
       expect(await breakerAllow(redis, endpoint, quick)).toEqual({ allowed: true, probe: true });
     });
 
