@@ -204,3 +204,128 @@ export const eventListSchema = z.object({
   data: z.array(eventSummarySchema),
   next_cursor: z.string().nullable(),
 });
+
+// Endpoint actions and health (M3/M4)
+
+/** `unknown` when Redis could not be asked (the API still answers). */
+export const breakerStateSchema = z.enum(['closed', 'open', 'half_open', 'unknown']);
+
+export const endpointWithBreakerSchema = endpointSchema.extend({
+  breaker_state: breakerStateSchema,
+});
+
+export const endpointWithBreakerListSchema = z.object({
+  data: z.array(endpointWithBreakerSchema),
+  next_cursor: z.string().nullable(),
+});
+
+export const pauseEndpointBodySchema = z.strictObject({
+  reason: z.string().trim().min(1).max(500).optional(),
+});
+
+export const resumedEndpointSchema = endpointSchema.extend({
+  /** Parked deliveries released right away (more follow through the reconciler). */
+  released: z.number().int().min(0),
+});
+
+export const rotateSecretBodySchema = z.strictObject({
+  /** How long the old secret keeps being used next to the new one (default 24 h, max 7 days). */
+  overlap_seconds: z
+    .number()
+    .int()
+    .min(0)
+    .max(7 * 24 * 3600)
+    .default(24 * 3600),
+});
+
+/** The only response that ever contains the NEW signing secret. */
+export const rotatedSecretSchema = z.object({
+  signing_secret: z.string(),
+  previous_secret_expires_at: nullableIsoDate,
+});
+
+export const endpointHealthSchema = z.object({
+  endpoint_id: z.uuid(),
+  status: endpointStatusSchema,
+  breaker: z.object({
+    state: breakerStateSchema,
+    consecutive_failures: z.number().int(),
+    open_until: nullableIsoDate,
+  }),
+  rate_limit: z.object({ per_sec: z.number().int(), burst: z.number().int() }),
+  last_hour: z.object({
+    attempts: z.number().int(),
+    succeeded: z.number().int(),
+    failed: z.number().int(),
+    /** null when there were no attempts. */
+    success_rate: z.number().nullable(),
+  }),
+  deliveries: z.record(deliveryStatusSchema, z.number().int()),
+});
+
+// Deliveries
+
+export const attemptOutcomeSchema = z.enum([
+  'in_flight',
+  'success',
+  'http_error',
+  'timeout',
+  'network_error',
+  'ssrf_blocked',
+  'lease_expired',
+]);
+
+export const deliverySchema = z.object({
+  id: z.uuid(),
+  event_id: z.uuid(),
+  endpoint_id: z.uuid(),
+  status: deliveryStatusSchema,
+  attempt_count: z.number().int(),
+  round: z.number().int(),
+  round_attempts: z.number().int(),
+  next_attempt_at: nullableIsoDate,
+  last_status_code: z.number().int().nullable(),
+  last_error: z.string().nullable(),
+  delivered_at: nullableIsoDate,
+  dead_at: nullableIsoDate,
+  created_at: isoDate,
+  updated_at: isoDate,
+});
+export type Delivery = z.output<typeof deliverySchema>;
+
+export const deliveryListQuerySchema = paginationQuerySchema.extend({
+  status: deliveryStatusSchema.optional(),
+  endpoint_id: z.uuid().optional(),
+  event_id: z.uuid().optional(),
+});
+
+export const deliveryListSchema = z.object({
+  data: z.array(deliverySchema),
+  next_cursor: z.string().nullable(),
+});
+
+export const deliveryAttemptSchema = z.object({
+  attempt_no: z.number().int(),
+  round: z.number().int(),
+  outcome: attemptOutcomeSchema,
+  status_code: z.number().int().nullable(),
+  latency_ms: z.number().int().nullable(),
+  error_class: z.string().nullable(),
+  /** At most 2 KB, control characters removed. Text from the receiver: treat as untrusted. */
+  response_snippet: z.string().nullable(),
+  started_at: isoDate,
+  finished_at: nullableIsoDate,
+});
+
+export const deliveryDetailSchema = deliverySchema.extend({
+  attempts: z.array(deliveryAttemptSchema),
+});
+
+export const bulkReplayBodySchema = z.strictObject({
+  max: z.number().int().min(1).max(1000).default(100),
+});
+
+export const bulkReplayResponseSchema = z.object({
+  replayed: z.number().int().min(0),
+  delivery_ids: z.array(z.uuid()),
+});

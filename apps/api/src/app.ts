@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ErrorBody, Pool } from '@hookrelay/core';
+import type { ErrorBody, Pool, Redis } from '@hookrelay/core';
 import {
   fastify,
   LogController,
@@ -11,6 +11,7 @@ import { installAuth } from './auth';
 import { HttpError } from './errors';
 import type { ReadinessCheck } from './readiness';
 import { registerApiKeyRoutes } from './routes/api-keys';
+import { registerDeliveryRoutes } from './routes/deliveries';
 import { registerEndpointRoutes } from './routes/endpoints';
 import { registerEventRoutes } from './routes/events';
 import { registerHealthRoutes } from './routes/health';
@@ -25,6 +26,8 @@ export interface AppDeps {
   pool: Pool;
   /** Encryption key for signing secrets, and the dev-only http allowlist for endpoint URLs. */
   endpointSecurity: EndpointSecurity;
+  /** Read-only use: circuit-breaker state for endpoint responses. Failures degrade to 'unknown'. */
+  redis: Redis;
   readinessChecks: readonly ReadinessCheck[];
   readinessTimeoutMs: number;
 }
@@ -81,8 +84,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
   registerMeRoutes(app);
   registerApiKeyRoutes(app);
-  registerEndpointRoutes(app, deps.endpointSecurity);
+  registerEndpointRoutes(app, deps.endpointSecurity, deps.redis);
   registerEventRoutes(app);
+  registerDeliveryRoutes(app);
 
   return app;
 }

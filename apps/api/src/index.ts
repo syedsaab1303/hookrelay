@@ -23,6 +23,7 @@ async function main(): Promise<void> {
     onError: (err) => logger.error({ err }, 'postgres pool error'),
   });
   const redis = createRedis(config.REDIS_URL, {
+    keyPrefix: config.REDIS_KEY_PREFIX,
     onError: (err) => logger.warn({ err }, 'redis connection error'),
   });
   const kafkaAdmin = createKafka({
@@ -34,6 +35,7 @@ async function main(): Promise<void> {
   const app = buildApp({
     logger,
     pool,
+    redis,
     endpointSecurity: {
       secretKey: config.SECRET_ENC_KEY,
       devAllowHosts: config.SSRF_DEV_ALLOW_HOSTS,

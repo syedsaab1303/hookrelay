@@ -10,6 +10,7 @@ import {
   integrationPool,
   TEST_DEV_ALLOW_HOSTS,
   TEST_SECRET_KEY,
+  testResolver,
   type TestTenant,
 } from './helpers';
 
@@ -41,7 +42,7 @@ describe('POST /v1/events (ingest + fan-out + outbox in one transaction)', () =>
         rate_limit_burst: 20,
         timeout_ms: 10_000,
       },
-      { secretKey: TEST_SECRET_KEY, devAllowHosts: TEST_DEV_ALLOW_HOSTS },
+      { secretKey: TEST_SECRET_KEY, devAllowHosts: TEST_DEV_ALLOW_HOSTS, resolve: testResolver },
     );
     return created.id;
   }

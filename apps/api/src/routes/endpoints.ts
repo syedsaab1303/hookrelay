@@ -1,30 +1,51 @@
 import {
+  bulkReplayBodySchema,
+  bulkReplayResponseSchema,
   createdEndpointSchema,
   createEndpointBodySchema,
+  endpointHealthSchema,
   endpointListQuerySchema,
-  endpointListSchema,
   endpointSchema,
+  endpointWithBreakerListSchema,
+  endpointWithBreakerSchema,
   idParamsSchema,
+  ingestEventResponseSchema,
+  pauseEndpointBodySchema,
+  resumedEndpointSchema,
+  rotatedSecretSchema,
+  rotateSecretBodySchema,
   updateEndpointBodySchema,
+  type Redis,
 } from '@hookrelay/core';
 import type { FastifyInstance } from 'fastify';
 import { actorOf, getAuth } from '../auth';
 import { notFound } from '../errors';
+import { replayDeadForEndpoint } from '../services/deliveries';
 import {
+  breakerStates,
   createEndpoint,
+  endpointHealth,
   getEndpoint,
   listEndpoints,
+  pauseEndpoint,
+  resumeEndpoint,
+  rotateSecret,
+  sendTestEvent,
   updateEndpoint,
   type EndpointSecurity,
 } from '../services/endpoints';
-import type { ZodTypeProvider } from '../zod';
+import { optionalBody, type ZodTypeProvider } from '../zod';
 
 /**
  * Endpoints = the customer URLs HookRelay delivers to.
- * Read: viewer+ (`data:read`). Create / change: operator+ (`endpoints:manage`).
- * Pause, resume, test event, rotate secret and health arrive with the features they control (M3-M4).
+ * Read, health: viewer+ (`data:read`). Create, change, pause, resume, test: operator+
+ * (`endpoints:manage`). Bulk replay: operator+ (`deliveries:replay`). Rotate secret: admin only.
  */
-export function registerEndpointRoutes(app: FastifyInstance, security: EndpointSecurity): void {
+export function registerEndpointRoutes(
+  app: FastifyInstance,
+  security: EndpointSecurity,
+  redis: Redis,
+): void {
   const r = app.withTypeProvider<ZodTypeProvider>();
 
   r.post(
@@ -44,11 +65,21 @@ export function registerEndpointRoutes(app: FastifyInstance, security: EndpointS
     '/v1/endpoints',
     {
       config: { auth: 'data:read' },
-      schema: { querystring: endpointListQuerySchema, response: { 200: endpointListSchema } },
+      schema: {
+        querystring: endpointListQuerySchema,
+        response: { 200: endpointWithBreakerListSchema },
+      },
     },
     async (request) => {
       const { page, nextCursor } = await listEndpoints(getAuth(request).tenant, request.query);
-      return { data: page, next_cursor: nextCursor };
+      const states = await breakerStates(
+        redis,
+        page.map((e) => e.id),
+      );
+      return {
+        data: page.map((e) => ({ ...e, breaker_state: states.get(e.id) ?? 'unknown' })),
+        next_cursor: nextCursor,
+      };
     },
   );
 
@@ -56,12 +87,13 @@ export function registerEndpointRoutes(app: FastifyInstance, security: EndpointS
     '/v1/endpoints/:id',
     {
       config: { auth: 'data:read' },
-      schema: { params: idParamsSchema, response: { 200: endpointSchema } },
+      schema: { params: idParamsSchema, response: { 200: endpointWithBreakerSchema } },
     },
     async (request) => {
       const endpoint = await getEndpoint(getAuth(request).tenant, request.params.id);
       if (!endpoint) throw notFound('Endpoint');
-      return endpoint;
+      const states = await breakerStates(redis, [endpoint.id]);
+      return { ...endpoint, breaker_state: states.get(endpoint.id) ?? 'unknown' };
     },
   );
 
@@ -86,6 +118,114 @@ export function registerEndpointRoutes(app: FastifyInstance, security: EndpointS
       );
       if (!updated) throw notFound('Endpoint');
       return updated;
+    },
+  );
+
+  r.post(
+    '/v1/endpoints/:id/pause',
+    {
+      config: { auth: 'endpoints:manage' },
+      schema: {
+        params: idParamsSchema,
+        body: optionalBody(pauseEndpointBodySchema),
+        response: { 200: endpointSchema },
+      },
+    },
+    async (request) => {
+      const auth = getAuth(request);
+      const paused = await pauseEndpoint(
+        auth.tenant,
+        actorOf(auth),
+        request.params.id,
+        request.body.reason,
+      );
+      if (!paused) throw notFound('Endpoint');
+      return paused;
+    },
+  );
+
+  r.post(
+    '/v1/endpoints/:id/resume',
+    {
+      config: { auth: 'endpoints:manage' },
+      schema: { params: idParamsSchema, response: { 200: resumedEndpointSchema } },
+    },
+    async (request) => {
+      const auth = getAuth(request);
+      const resumed = await resumeEndpoint(auth.tenant, actorOf(auth), request.params.id);
+      if (!resumed) throw notFound('Endpoint');
+      return resumed;
+    },
+  );
+
+  r.post(
+    '/v1/endpoints/:id/test',
+    {
+      config: { auth: 'endpoints:manage' },
+      schema: { params: idParamsSchema, response: { 202: ingestEventResponseSchema } },
+    },
+    async (request, reply) => {
+      const auth = getAuth(request);
+      const sent = await sendTestEvent(auth.tenant, actorOf(auth), request.params.id);
+      if (!sent) throw notFound('Endpoint');
+      return reply.code(202).send({ event_id: sent.eventId, deliveries: sent.deliveries });
+    },
+  );
+
+  /** Admin only. The new secret is shown once; the old one keeps signing during the overlap. */
+  r.post(
+    '/v1/endpoints/:id/rotate-secret',
+    {
+      config: { auth: 'secrets:rotate' },
+      schema: {
+        params: idParamsSchema,
+        body: optionalBody(rotateSecretBodySchema),
+        response: { 200: rotatedSecretSchema },
+      },
+    },
+    async (request) => {
+      const auth = getAuth(request);
+      const rotated = await rotateSecret(
+        auth.tenant,
+        actorOf(auth),
+        request.params.id,
+        request.body.overlap_seconds,
+        security,
+      );
+      if (!rotated) throw notFound('Endpoint');
+      return rotated;
+    },
+  );
+
+  r.get(
+    '/v1/endpoints/:id/health',
+    {
+      config: { auth: 'data:read' },
+      schema: { params: idParamsSchema, response: { 200: endpointHealthSchema } },
+    },
+    async (request) => endpointHealth(getAuth(request).tenant, redis, request.params.id),
+  );
+
+  /** Bulk replay of this endpoint's dead deliveries (oldest first), at most `max` (cap 1000). */
+  r.post(
+    '/v1/endpoints/:id/replay',
+    {
+      config: { auth: 'deliveries:replay' },
+      schema: {
+        params: idParamsSchema,
+        body: optionalBody(bulkReplayBodySchema),
+        response: { 200: bulkReplayResponseSchema },
+      },
+    },
+    async (request) => {
+      const auth = getAuth(request);
+      const ids = await replayDeadForEndpoint(
+        auth.tenant,
+        actorOf(auth),
+        request.params.id,
+        request.body.max,
+      );
+      return { replayed: ids.length, delivery_ids: ids };
     },
   );
 }

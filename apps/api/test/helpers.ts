@@ -2,10 +2,13 @@ import { randomBytes } from 'node:crypto';
 import {
   createLogger,
   createPool,
+  createRedis,
   ROLES,
   TenantScope,
   type Logger,
   type Pool,
+  type Redis,
+  type Resolver,
   type Role,
   type TenantId,
 } from '@hookrelay/core';
@@ -23,6 +26,26 @@ export const TEST_SECRET_KEY: Buffer = randomBytes(32);
 export const TEST_DEV_ALLOW_HOSTS = ['127.0.0.1'];
 
 /**
+ * Fake DNS for the SSRF check at registration, so tests never depend on real DNS:
+ * hosts listed here resolve to private addresses; every other host resolves to a public one.
+ */
+export const TEST_PRIVATE_HOSTS: Record<string, string> = {
+  'internal.example': '10.0.0.7',
+  'metadata.example': '169.254.169.254',
+  'loopback.example': '127.0.0.1',
+};
+export const testResolver: Resolver = async (hostname) => {
+  if (hostname === 'unresolvable.example') {
+    throw Object.assign(new Error(`ENOTFOUND ${hostname}`), { code: 'ENOTFOUND' });
+  }
+  return [{ address: TEST_PRIVATE_HOSTS[hostname] ?? '93.184.216.34', family: 4 }];
+};
+
+/** A Redis client that points nowhere and never connects unless used (unit tests). */
+const unusedRedis = (): Redis =>
+  createRedis('redis://127.0.0.1:1', { onError: () => {}, lazyConnect: true });
+
+/**
  * A pool that points nowhere. pg connects lazily, so unit tests that never query are fine;
  * a test that accidentally queries fails loudly instead of touching a real database.
  */
@@ -36,7 +59,12 @@ export function buildUnitApp(overrides: Partial<AppDeps> = {}): FastifyInstance 
   return buildApp({
     logger: silentLogger(),
     pool: unreachablePool(),
-    endpointSecurity: { secretKey: TEST_SECRET_KEY, devAllowHosts: TEST_DEV_ALLOW_HOSTS },
+    redis: unusedRedis(),
+    endpointSecurity: {
+      secretKey: TEST_SECRET_KEY,
+      devAllowHosts: TEST_DEV_ALLOW_HOSTS,
+      resolve: testResolver,
+    },
     readinessChecks: [],
     readinessTimeoutMs: 50,
     ...overrides,
@@ -51,14 +79,35 @@ export function integrationPool(): Pool {
   return createPool(url, { applicationName: 'hookrelay-test', onError: () => {} });
 }
 
-export function buildIntegrationApp(pool: Pool): FastifyInstance {
-  return buildApp({
+/** Redis keys of integration tests live under their own prefix (never dev data). */
+export const TEST_REDIS_PREFIX = `test-api-${process.pid}:`;
+
+export function integrationRedis(): Redis {
+  const url = process.env['REDIS_URL'];
+  if (!url) throw new Error('REDIS_URL must be set for integration tests');
+  return createRedis(url, { onError: () => {}, keyPrefix: TEST_REDIS_PREFIX });
+}
+
+export function buildIntegrationApp(
+  pool: Pool,
+  redis: Redis = integrationRedis(),
+): FastifyInstance {
+  const app = buildApp({
     logger: silentLogger(),
     pool,
-    endpointSecurity: { secretKey: TEST_SECRET_KEY, devAllowHosts: TEST_DEV_ALLOW_HOSTS },
+    redis,
+    endpointSecurity: {
+      secretKey: TEST_SECRET_KEY,
+      devAllowHosts: TEST_DEV_ALLOW_HOSTS,
+      resolve: testResolver,
+    },
     readinessChecks: [],
     readinessTimeoutMs: 2_000,
   });
+  app.addHook('onClose', async () => {
+    await redis.quit().catch(() => {});
+  });
+  return app;
 }
 
 export interface TestTenant {

@@ -44,6 +44,14 @@ export const serializerCompiler: FastifySerializerCompiler<unknown> = ({ schema,
   return (data: unknown) => JSON.stringify(zodSchema.parse(data));
 };
 
+/**
+ * A body that may be left out entirely. Fastify hands an empty body to the validator as `null`; this
+ * treats it as `{}`, so the schema's defaults apply (e.g. POST /rotate-secret with no body).
+ */
+export function optionalBody<T extends z.ZodType>(schema: T) {
+  return z.preprocess((value) => value ?? {}, schema);
+}
+
 export function installZod(app: FastifyInstance): void {
   app.setValidatorCompiler(validatorCompiler);
   app.setSerializerCompiler(serializerCompiler);
