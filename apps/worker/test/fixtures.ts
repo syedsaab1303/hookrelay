@@ -34,6 +34,8 @@ export interface Fixture {
 
 export interface FixtureOptions {
   url?: string;
+  ratePerSec?: number;
+  burst?: number;
   endpointStatus?: 'active' | 'paused';
   timeoutMs?: number;
   deliveryStatus?: 'pending' | 'in_flight' | 'retrying' | 'delivered' | 'dead' | 'parked';
@@ -52,12 +54,15 @@ export async function createFixture(pool: Pool, options: FixtureOptions = {}): P
 
   const [endpoint] = await query<{ id: string }>(
     pool,
-    `INSERT INTO endpoints (tenant_id, url, status, timeout_ms) VALUES ($1, $2, $3, $4) RETURNING id`,
+    `INSERT INTO endpoints (tenant_id, url, status, timeout_ms, rate_limit_per_sec, rate_limit_burst)
+     VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
     [
       tenant.id,
       options.url ?? 'http://127.0.0.1:9/never-called',
       options.endpointStatus ?? 'active',
       options.timeoutMs ?? 5_000,
+      options.ratePerSec ?? 1000,
+      options.burst ?? 5000,
     ],
   );
   if (!endpoint) throw new Error('endpoint insert failed');
@@ -117,13 +122,15 @@ export interface DeliveryRow {
   last_status_code: number | null;
   last_error: string | null;
   delivered_at: Date | null;
+  next_attempt_at: Date | null;
+  dead_at: Date | null;
 }
 
 export async function deliveryRow(pool: Pool, deliveryId: string): Promise<DeliveryRow> {
   const [row] = await query<DeliveryRow>(
     pool,
     `SELECT status, attempt_count, round, round_attempts, lease_owner, lease_expires_at,
-            last_status_code, last_error, delivered_at
+            last_status_code, last_error, delivered_at, next_attempt_at, dead_at
        FROM deliveries WHERE id = $1`,
     [deliveryId],
   );
@@ -153,4 +160,21 @@ export async function attemptRows(pool: Pool, deliveryId: string): Promise<Attem
        FROM delivery_attempts WHERE delivery_id = $1 ORDER BY attempt_no`,
     [deliveryId],
   );
+}
+
+/** Another delivery (with its own event) to the same endpoint as `f`. */
+export async function extraDelivery(pool: Pool, f: Fixture): Promise<Fixture> {
+  const [event] = await query<{ id: string; created_at: Date }>(
+    pool,
+    `INSERT INTO events (tenant_id, type, payload) VALUES ($1, 'order.created', '{}') RETURNING id, created_at`,
+    [f.tenantId],
+  );
+  const [delivery] = await query<{ id: string }>(
+    pool,
+    `INSERT INTO deliveries (tenant_id, event_id, endpoint_id, status) VALUES ($1, $2, $3, 'pending')
+     RETURNING id`,
+    [f.tenantId, event?.id, f.endpointId],
+  );
+  if (!event || !delivery) throw new Error('extra delivery insert failed');
+  return { ...f, eventId: event.id, deliveryId: delivery.id, eventCreatedAt: event.created_at };
 }

@@ -16,16 +16,16 @@ import {
 } from '../src/stack';
 
 /**
- * End to end, at-least-once under a crash (BUILD_SPEC M2 DoD; 10.1 scenario 4 without the M3
- * reconciler): a worker is killed with SIGKILL while the receiver is still processing its request.
+ * End to end, at-least-once under a crash (BUILD_SPEC 10.1 scenario 4): a worker is killed with
+ * SIGKILL while the receiver is still processing its request.
  *   - nothing was recorded and the Kafka offset was not committed;
- *   - the lease expires, so the delivery is claimable again;
- *   - the next worker of the group gets the uncommitted message and delivers it again;
- *   - the receiver sees the SAME webhook-id twice and dedupes the second copy.
+ *   - the lease expires: the next worker's reconciler closes attempt 1 as lease_expired and schedules
+ *     a retry (or the worker re-reads the uncommitted message and re-claims the expired lease);
+ *   - the delivery is sent again, and the receiver sees the SAME webhook-id twice and dedupes it.
  */
 describe('e2e: worker killed mid-delivery', () => {
   let stack: Stack;
-  const LEASE_MS = '4000';
+  const WORKER_ENV = { LEASE_MS: '4000', RETRY_BASE_MS: '1000', RECONCILER_INTERVAL_MS: '1000' };
 
   beforeAll(async () => {
     stack = await startStack('crash');
@@ -44,7 +44,7 @@ describe('e2e: worker killed mid-delivery', () => {
       mode: { type: 'latency', ms: 2_000 },
     });
 
-    const workerA = await startWorker(stack, 'e2e-worker-a', { LEASE_MS });
+    const workerA = await startWorker(stack, 'e2e-worker-a', WORKER_ENV);
     const eventId = await sendEvent(stack, tenant, 'order.created', { order_id: 'ord_crash' });
 
     // Worker A has sent the request; the receiver is still busy with it. Crash A now.
@@ -79,14 +79,14 @@ describe('e2e: worker killed mid-delivery', () => {
       return row?.expired;
     });
     await configureHook(stack, 'crash', { mode: { type: 'ok' } });
-    await startWorker(stack, 'e2e-worker-b', { LEASE_MS });
+    await startWorker(stack, 'e2e-worker-b', WORKER_ENV);
 
     // B joins after the group notices A is gone (session timeout) and re-reads the uncommitted message.
     const delivery = await waitForDelivery(stack, tenant, eventId, 'delivered', 90_000);
     expect(delivery.attempt_count).toBe(2);
-    // Attempt 1 stays in_flight: the reconciler (M3) will mark it lease_expired.
+    // The crashed attempt is visible and counted, closed as lease_expired.
     expect(await attemptsOf(stack, deliveryId)).toEqual([
-      { attempt_no: 1, outcome: 'in_flight', status_code: null },
+      { attempt_no: 1, outcome: 'lease_expired', status_code: null },
       { attempt_no: 2, outcome: 'success', status_code: 200 },
     ]);
 

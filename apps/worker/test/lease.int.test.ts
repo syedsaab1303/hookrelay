@@ -89,12 +89,13 @@ describe('claimDelivery()', () => {
       lease_owner: 'worker-b',
       attempt_count: 2,
     });
-    // The crashed attempt stays visible as in_flight; the reconciler (M3) marks it lease_expired.
+    // The crashed attempt stays visible and counts: it is closed as lease_expired.
     const attempts = await attemptRows(pool, f.deliveryId);
-    expect(attempts.map((a) => [a.attempt_no, a.outcome])).toEqual([
-      [1, 'in_flight'],
-      [2, 'in_flight'],
+    expect(attempts.map((a) => [a.attempt_no, a.outcome, a.error_class])).toEqual([
+      [1, 'lease_expired', 'lease_expired'],
+      [2, 'in_flight', null],
     ]);
+    expect(attempts[0]?.finished_at).toBeInstanceOf(Date);
   });
 
   it('uses the given lease length (a 2 s lease expires; a valid one does not)', async () => {

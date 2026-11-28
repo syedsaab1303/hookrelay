@@ -1,8 +1,15 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from '@jest/globals';
+import type { Resolver } from '@hookrelay/core';
 import type { Agent } from 'undici';
 import { createDeliveryAgent, sendWebhook, type SendWebhookInput } from '../src/http-client';
+
+/** Fake DNS for the agent's guarded lookup: made-up .test names point at the local test server. */
+const fakeDns: Resolver = async (hostname) => {
+  if (hostname.endsWith('.test')) return [{ address: '127.0.0.1', family: 4 }];
+  throw Object.assign(new Error(`ENOTFOUND ${hostname}`), { code: 'ENOTFOUND' });
+};
 
 /**
  * Unit tests against a real HTTP server on 127.0.0.1 (no Docker). Each test sets `handler`.
@@ -29,7 +36,10 @@ describe('sendWebhook (undici delivery client)', () => {
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    agent = createDeliveryAgent({ connectTimeoutMs: 2_000 });
+    agent = createDeliveryAgent({
+      connectTimeoutMs: 2_000,
+      ssrf: { devAllowHosts: ['127.0.0.1', 'allowed.test'], resolve: fakeDns },
+    });
   });
 
   afterEach(() => {
@@ -146,5 +156,31 @@ describe('sendWebhook (undici delivery client)', () => {
     const result = await send({ maxResponseBytes: 4_096 });
     expect(result.outcome).toBe('http_error');
     expect(Buffer.byteLength(result.responseSnippet ?? '', 'utf8')).toBe(2_048);
+  });
+
+  describe('SSRF guard at connect time (the socket uses our lookup)', () => {
+    const port = () => new URL(base).port;
+
+    it('the guarded lookup is really used: an allowlisted made-up name reaches the local server', async () => {
+      handler = (_req, res) => res.end('ok');
+      const result = await send({ url: `http://allowed.test:${port()}/hook` });
+      expect(result).toMatchObject({ outcome: 'success', statusCode: 200 });
+    });
+
+    it('DNS rebinding: a name that now resolves to 127.0.0.1 is refused before connecting', async () => {
+      handler = (_req, res) => res.end('should not be reached');
+      const result = await send({ url: `http://rebind.test:${port()}/hook` });
+      expect(result).toMatchObject({
+        outcome: 'ssrf_blocked',
+        statusCode: null,
+        errorClass: 'ssrf_blocked',
+      });
+      expect(hits).toHaveLength(0);
+    });
+
+    it('a name that does not resolve is a network_error (ENOTFOUND), not SSRF', async () => {
+      const result = await send({ url: 'http://no-such-host.example/hook' });
+      expect(result).toMatchObject({ outcome: 'network_error', errorClass: 'ENOTFOUND' });
+    });
   });
 });

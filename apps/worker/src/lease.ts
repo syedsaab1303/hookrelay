@@ -68,7 +68,17 @@ export async function claimDelivery(pool: Pool, input: ClaimInput): Promise<Clai
     );
     if (!claimed) return null; // someone else has it, or it is delivered / dead / parked / unknown
 
-    // 2. The attempt row, numbered by the new attempt_count. UNIQUE (delivery_id, attempt_no) is a
+    // 2. If we took over an EXPIRED lease, the crashed worker's attempt is still `in_flight`: close it
+    //    as `lease_expired` (it counts as an attempt, so a payload that crashes workers cannot loop forever).
+    await query(
+      client,
+      `UPDATE delivery_attempts
+          SET outcome = 'lease_expired', error_class = 'lease_expired', finished_at = now()
+        WHERE delivery_id = $1 AND outcome = 'in_flight'`,
+      [input.deliveryId],
+    );
+
+    // 3. The attempt row, numbered by the new attempt_count. UNIQUE (delivery_id, attempt_no) is a
     //    second safety net: two attempts with the same number cannot exist.
     const [attempt] = await query<{ id: string }>(
       client,

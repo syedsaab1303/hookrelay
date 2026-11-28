@@ -1,7 +1,20 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from '@jest/globals';
-import { query, verify, type DeliveryMessage, type Pool } from '@hookrelay/core';
+import {
+  breakerKey,
+  createRedis,
+  exponentialMs,
+  query,
+  RETRY_SCHEDULE_KEY,
+  TOPICS,
+  verify,
+  type BreakerConfig,
+  type DeliveryMessage,
+  type Pool,
+  type Redis,
+  type RetryPolicy,
+} from '@hookrelay/core';
 import type { Agent } from 'undici';
 import { createDeliveryAgent } from '../src/http-client';
 import { processDeliveryMessage, type ProcessDeps } from '../src/process-message';
@@ -9,6 +22,7 @@ import {
   attemptRows,
   createFixture,
   deliveryRow,
+  extraDelivery,
   integrationPool,
   TEST_SECRET_KEY,
   type Fixture,
@@ -28,7 +42,16 @@ type Handler = (req: IncomingMessage, res: ServerResponse, hit: Hit) => unknown;
 
 describe('processDeliveryMessage (worker algorithm)', () => {
   let pool: Pool;
+  let redis: Redis;
   let agent: Agent;
+  const redisPrefix = `test-worker-${Date.now()}:`;
+  const policy: RetryPolicy = { baseMs: 1_000, capMs: 20_000, maxAttempts: 3 };
+  const breakerConfig: BreakerConfig = {
+    failureThreshold: 3,
+    cooldownMs: 60_000,
+    maxCooldownMs: 600_000,
+    probeTimeoutMs: 60_000,
+  };
   let server: Server;
   let base: string;
   let handler: Handler = (_req, res) => res.end('ok');
@@ -36,7 +59,14 @@ describe('processDeliveryMessage (worker algorithm)', () => {
 
   beforeAll(async () => {
     pool = integrationPool();
-    agent = createDeliveryAgent({ connectTimeoutMs: 2_000 });
+    redis = createRedis(process.env['REDIS_URL'] ?? '', {
+      onError: () => {},
+      keyPrefix: redisPrefix,
+    });
+    agent = createDeliveryAgent({
+      connectTimeoutMs: 2_000,
+      ssrf: { devAllowHosts: ['127.0.0.1'] },
+    });
     server = createServer((req, res) => {
       const chunks: Buffer[] = [];
       req.on('data', (chunk: Buffer) => chunks.push(chunk));
@@ -63,16 +93,24 @@ describe('processDeliveryMessage (worker algorithm)', () => {
     await agent.close();
     server.closeAllConnections();
     await new Promise<void>((resolve) => server.close(() => resolve()));
+    // keys() returns full names; del() adds the prefix itself, so strip it first.
+    const keys = await redis.keys('*');
+    if (keys.length > 0) await redis.del(...keys.map((k) => k.slice(redisPrefix.length)));
+    await redis.quit();
     await pool.end();
   });
 
   const deps = (overrides: Partial<ProcessDeps> = {}): ProcessDeps => ({
     pool,
+    redis,
     agent,
     workerId: 'worker-test',
     leaseMs: 60_000,
     secretKey: TEST_SECRET_KEY,
     maxResponseBytes: 16_384,
+    retryPolicy: policy,
+    breaker: breakerConfig,
+    ssrf: { devAllowHosts: ['127.0.0.1'] },
     ...overrides,
   });
 
@@ -155,11 +193,12 @@ describe('processDeliveryMessage (worker algorithm)', () => {
     expect(attempt?.latency_ms).toBeGreaterThanOrEqual(0);
   });
 
-  it('a failed attempt is recorded and the delivery waits as retrying (schedule comes in M3)', async () => {
+  it('a failed attempt is recorded and the retry is scheduled after the backoff (DB + Redis ZSET)', async () => {
     handler = (_req, res) => res.writeHead(503).end('down for maintenance');
     const f = await fixture();
+    const now = Date.now();
 
-    const result = await processDeliveryMessage(deps(), messageFor(f));
+    const result = await processDeliveryMessage(deps({ now: () => now }), messageFor(f));
 
     expect(result).toMatchObject({
       kind: 'attempted',
@@ -179,6 +218,13 @@ describe('processDeliveryMessage (worker algorithm)', () => {
       status_code: 503,
       response_snippet: 'down for maintenance',
     });
+    // Retry 1: equal jitter of 1 s -> due in [0.5 s, 1 s]; the same time in Postgres and in Redis.
+    const due = (await deliveryRow(pool, f.deliveryId)).next_attempt_at?.getTime() ?? 0;
+    expect(due - now).toBeGreaterThanOrEqual(exponentialMs(1, policy) / 2 - 1);
+    expect(due - now).toBeLessThanOrEqual(exponentialMs(1, policy) + 1);
+    expect(
+      Math.abs(Number(await redis.zscore(RETRY_SCHEDULE_KEY, f.deliveryId)) - due),
+    ).toBeLessThanOrEqual(1);
   });
 
   it('an unreachable endpoint is a network_error attempt', async () => {
@@ -344,5 +390,225 @@ describe('processDeliveryMessage (worker algorithm)', () => {
       status: 'pending',
       attempt_count: 0,
     });
+  });
+
+  describe('M3: retries and dead letters', () => {
+    it('the last attempt of the round makes the delivery dead and writes the DLQ outbox row in the same transaction', async () => {
+      handler = (_req, res) => res.writeHead(500).end('still broken');
+      const f = await fixture();
+      await query(
+        pool,
+        'UPDATE deliveries SET round_attempts = 2, attempt_count = 2 WHERE id = $1',
+        [f.deliveryId],
+      );
+
+      const result = await processDeliveryMessage(deps(), messageFor(f));
+
+      expect(result).toMatchObject({
+        kind: 'attempted',
+        attemptNo: 3,
+        status: 'dead',
+        nextAttemptAtMs: null,
+      });
+      const row = await deliveryRow(pool, f.deliveryId);
+      expect(row).toMatchObject({ status: 'dead', next_attempt_at: null, last_error: 'http_500' });
+      expect(row.dead_at).toBeInstanceOf(Date);
+      const dlq = await query<{ payload: Record<string, unknown> }>(
+        pool,
+        "SELECT payload FROM outbox WHERE topic = $1 AND payload->>'delivery_id' = $2",
+        [TOPICS.deliveriesDlq, f.deliveryId],
+      );
+      expect(dlq).toHaveLength(1);
+      expect(dlq[0]?.payload).toMatchObject({
+        delivery_id: f.deliveryId,
+        attempt_count: 3,
+        last_status_code: 500,
+      });
+      expect(await redis.zscore(RETRY_SCHEDULE_KEY, f.deliveryId)).toBeNull();
+    });
+
+    it('honours Retry-After on a 429: waits at least that long', async () => {
+      handler = (_req, res) => res.writeHead(429, { 'retry-after': '7' }).end();
+      const f = await fixture();
+      const now = Date.now();
+      await processDeliveryMessage(deps({ now: () => now }), messageFor(f));
+      const due = (await deliveryRow(pool, f.deliveryId)).next_attempt_at?.getTime() ?? 0;
+      expect(due - now).toBeGreaterThanOrEqual(7_000 - 1);
+      expect(due - now).toBeLessThanOrEqual(7_000 + 1);
+    });
+
+    it('an early duplicate of a retry that is not due yet is skipped (not_due): the backoff is respected', async () => {
+      const f = await fixture({ deliveryStatus: 'retrying' });
+      await query(
+        pool,
+        "UPDATE deliveries SET next_attempt_at = now() + interval '1 minute' WHERE id = $1",
+        [f.deliveryId],
+      );
+      expect(await processDeliveryMessage(deps(), messageFor(f, { reason: 'retry' }))).toEqual({
+        kind: 'skipped',
+        reason: 'not_due',
+      });
+      expect(hits).toHaveLength(0);
+    });
+  });
+
+  describe('M4: breaker, rate limit, SSRF, fail-open', () => {
+    it('breaker OPEN: the delivery is deferred without an attempt and without a request', async () => {
+      const f = await fixture();
+      const openUntil = Date.now() + 30_000;
+      await redis.hset(breakerKey(f.endpointId), 'state', 'open', 'open_until', String(openUntil));
+
+      const result = await processDeliveryMessage(deps(), messageFor(f));
+
+      expect(result).toMatchObject({ kind: 'deferred', reason: 'breaker_open' });
+      if (result.kind === 'deferred') {
+        // Within the Redis/host clock difference plus the 500 ms jitter.
+        expect(Math.abs(result.untilMs - openUntil)).toBeLessThanOrEqual(2_500);
+      }
+      expect(hits).toHaveLength(0);
+      expect(await deliveryRow(pool, f.deliveryId)).toMatchObject({
+        status: 'retrying',
+        attempt_count: 0,
+        round_attempts: 0,
+      });
+      expect(await attemptRows(pool, f.deliveryId)).toHaveLength(0);
+      expect(await redis.zscore(RETRY_SCHEDULE_KEY, f.deliveryId)).not.toBeNull();
+    });
+
+    it('failed attempts open the breaker after the threshold (3 here)', async () => {
+      handler = (_req, res) => res.writeHead(500).end();
+      const first = await fixture();
+      const all = [first, await extraDelivery(pool, first), await extraDelivery(pool, first)];
+      for (const f of all) await processDeliveryMessage(deps(), messageFor(f));
+      expect(await redis.hget(breakerKey(first.endpointId), 'state')).toBe('open');
+      expect(hits).toHaveLength(3);
+
+      // The next one is not even attempted.
+      const fourth = await extraDelivery(pool, first);
+      expect(await processDeliveryMessage(deps(), messageFor(fourth))).toMatchObject({
+        kind: 'deferred',
+        reason: 'breaker_open',
+      });
+      expect(hits).toHaveLength(3);
+    });
+
+    it('rate limit: with no token left the delivery is deferred and no attempt is used', async () => {
+      const f = await fixture({ ratePerSec: 1, burst: 1 });
+      const second = await extraDelivery(pool, f);
+
+      expect(await processDeliveryMessage(deps(), messageFor(f))).toMatchObject({
+        kind: 'attempted',
+      });
+      const result = await processDeliveryMessage(deps(), messageFor(second));
+
+      expect(result).toMatchObject({ kind: 'deferred', reason: 'rate_limited' });
+      if (result.kind === 'deferred')
+        expect(result.untilMs - Date.now()).toBeLessThanOrEqual(1_200);
+      expect(await deliveryRow(pool, second.deliveryId)).toMatchObject({
+        status: 'retrying',
+        attempt_count: 0,
+      });
+      expect(hits).toHaveLength(1);
+    });
+
+    it('two workers on ONE endpoint at the same time share the bucket: the receiver rate stays in the limit', async () => {
+      const arrivals: number[] = [];
+      handler = (_req, res) => {
+        arrivals.push(Date.now());
+        res.end('ok');
+      };
+      const f = await fixture({ ratePerSec: 10, burst: 2 });
+      const all = [f];
+      for (let i = 0; i < 19; i += 1) all.push(await extraDelivery(pool, f));
+
+      // Each "worker" takes every other delivery; a deferred one is retried when it is due
+      // (what the scheduler would do), so both keep competing for the same tokens.
+      const work = async (workerId: string, list: Fixture[]) => {
+        const queue = [...list];
+        while (queue.length > 0) {
+          const next = queue.shift() as Fixture;
+          const result = await processDeliveryMessage(deps({ workerId }), messageFor(next));
+          if (result.kind === 'deferred') {
+            await new Promise((r) => setTimeout(r, Math.max(0, result.untilMs - Date.now())));
+            queue.push(next);
+          }
+        }
+      };
+      await Promise.all([
+        work(
+          'worker-1',
+          all.filter((_, i) => i % 2 === 0),
+        ),
+        work(
+          'worker-2',
+          all.filter((_, i) => i % 2 === 1),
+        ),
+      ]);
+
+      expect(arrivals).toHaveLength(20);
+      arrivals.sort((a, b) => a - b);
+      const worst = Math.max(
+        ...arrivals.map((start) => arrivals.filter((t) => t >= start && t < start + 1_000).length),
+      );
+      expect(worst).toBeLessThanOrEqual(2 + 10 + 1); // burst + rate per second (+1 clock granularity)
+      expect((arrivals.at(-1) ?? 0) - (arrivals[0] ?? 0)).toBeGreaterThanOrEqual(1_500); // 18 tokens at 10/s
+      for (const d of all) expect((await deliveryRow(pool, d.deliveryId)).attempt_count).toBe(1);
+    }, 30_000);
+
+    it.each([
+      ['https://10.0.0.1/hook', 'private'],
+      ['https://169.254.169.254/latest/meta-data/', 'metadata'],
+      ['https://[::1]/hook', 'loopback'],
+    ])('SSRF: %s is a failed attempt "ssrf_blocked" with no network call', async (url, reason) => {
+      const f = await createFixture(pool, { url });
+      const result = await processDeliveryMessage(deps(), messageFor(f));
+      expect(result).toMatchObject({
+        kind: 'attempted',
+        outcome: 'ssrf_blocked',
+        statusCode: null,
+        status: 'retrying',
+      });
+      const [attempt] = await attemptRows(pool, f.deliveryId);
+      expect(attempt).toMatchObject({ outcome: 'ssrf_blocked', error_class: 'ssrf_blocked' });
+      expect(attempt?.response_snippet).toContain(reason);
+      // An SSRF block says nothing about the receiver's health: the breaker is not touched.
+      expect(await redis.exists(breakerKey(f.endpointId))).toBe(0);
+    });
+
+    it('a host that does not resolve is a network_error (ENOTFOUND), found before any connection', async () => {
+      const f = await createFixture(pool, { url: 'https://does-not-exist.invalid/hook' });
+      const noDns = async (): Promise<never> => {
+        throw Object.assign(new Error('nx'), { code: 'ENOTFOUND' });
+      };
+      const result = await processDeliveryMessage(
+        deps({ ssrf: { devAllowHosts: [], resolve: noDns } }),
+        messageFor(f),
+      );
+      expect(result).toMatchObject({ kind: 'attempted', outcome: 'network_error' });
+      expect((await attemptRows(pool, f.deliveryId))[0]).toMatchObject({
+        error_class: 'ENOTFOUND',
+      });
+    });
+
+    it('Redis down: breaker and rate limit FAIL OPEN, the delivery still goes out (and it is reported)', async () => {
+      const deadRedis = createRedis('redis://127.0.0.1:1', { onError: () => {} });
+      const failedOpen: string[] = [];
+      const f = await fixture();
+      try {
+        const result = await processDeliveryMessage(
+          deps({ redis: deadRedis, onFailOpen: (component) => failedOpen.push(component) }),
+          messageFor(f),
+        );
+        expect(result).toMatchObject({
+          kind: 'attempted',
+          outcome: 'success',
+          status: 'delivered',
+        });
+      } finally {
+        deadRedis.disconnect();
+      }
+      expect(failedOpen).toEqual(expect.arrayContaining(['breaker', 'rate_limiter']));
+      expect(hits).toHaveLength(1);
+    }, 30_000);
   });
 });

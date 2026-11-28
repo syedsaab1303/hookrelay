@@ -1,4 +1,9 @@
-import { sanitizeSnippet } from '@hookrelay/core';
+import {
+  createGuardedLookup,
+  sanitizeSnippet,
+  SSRF_BLOCKED_CODE,
+  type SsrfOptions,
+} from '@hookrelay/core';
 import { Agent, request, type Dispatcher } from 'undici';
 
 /**
@@ -9,10 +14,13 @@ import { Agent, request, type Dispatcher } from 'undici';
  * - at most `maxResponseBytes` of the response body are read, then the download is stopped;
  * - at most 2 KB of it, without control characters, is kept as the attempt's response snippet.
  *
+ * - SSRF: the agent's `connect.lookup` is the guarded lookup, so the address the socket really connects
+ *   to is checked (DNS rebinding). A refused address is the outcome `ssrf_blocked`.
+ *
  * It never throws for network problems: every outcome becomes an HttpAttemptResult.
  */
 
-export type HttpOutcome = 'success' | 'http_error' | 'timeout' | 'network_error';
+export type HttpOutcome = 'success' | 'http_error' | 'timeout' | 'network_error' | 'ssrf_blocked';
 
 export interface HttpAttemptResult {
   outcome: HttpOutcome;
@@ -28,13 +36,15 @@ export interface HttpAttemptResult {
 
 export interface DeliveryAgentOptions {
   connectTimeoutMs: number;
+  /** SSRF policy for the connect-time lookup (dev allowlist, injectable resolver for tests). */
+  ssrf: SsrfOptions;
 }
 
 /** One agent per worker process: it pools connections per origin. */
 export function createDeliveryAgent(options: DeliveryAgentOptions): Agent {
   return new Agent({
-    // M4: the SSRF guard plugs in here as `connect.lookup`, validating the address actually connected to.
-    connect: { timeout: options.connectTimeoutMs },
+    // net/tls connect use this lookup instead of plain DNS: every address is checked before connecting.
+    connect: { timeout: options.connectTimeoutMs, lookup: createGuardedLookup(options.ssrf) },
     keepAliveTimeout: 4_000,
   });
 }
@@ -115,8 +125,9 @@ async function readCapped(body: Dispatcher.ResponseData['body'], max: number): P
 function classifyError(
   err: unknown,
   signal: AbortSignal,
-): { outcome: 'timeout' | 'network_error'; errorClass: string } {
+): { outcome: 'timeout' | 'network_error' | 'ssrf_blocked'; errorClass: string } {
   const code = errorCode(err);
+  if (code === SSRF_BLOCKED_CODE) return { outcome: 'ssrf_blocked', errorClass: 'ssrf_blocked' };
   if (code === 'UND_ERR_CONNECT_TIMEOUT')
     return { outcome: 'timeout', errorClass: 'connect_timeout' };
   if (code === 'UND_ERR_HEADERS_TIMEOUT')

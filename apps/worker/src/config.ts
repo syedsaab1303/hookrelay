@@ -1,5 +1,5 @@
 import { hostname } from 'node:os';
-import { baseConfigSchema, encryptionKeySchema } from '@hookrelay/core';
+import { baseConfigSchema, csvListSchema, encryptionKeySchema } from '@hookrelay/core';
 import { z } from 'zod';
 
 const ms = (min: number, max: number) => z.coerce.number().int().min(min).max(max);
@@ -37,9 +37,55 @@ export const workerConfigSchema = baseConfigSchema.extend({
   /** We read at most this much of a response body, then stop downloading. */
   DELIVERY_MAX_RESPONSE_BYTES: z.coerce.number().int().min(1_024).max(1_048_576).default(16_384),
 
+  /** Hosts that may use http, any port and private addresses. Development only: empty by default. */
+  SSRF_DEV_ALLOW_HOSTS: csvListSchema.default([]),
+
+  /**
+   * Retries (BUILD_SPEC 5.4): delay = equal jitter of min(cap, base * 2^(n-1)); after MAX_ATTEMPTS
+   * failures in a round the delivery is dead. Demo profile: 1000 / 20000 / 6.
+   */
+  RETRY_BASE_MS: ms(100, 3_600_000).default(5_000),
+  RETRY_CAP_MS: ms(1_000, 86_400_000).default(3_600_000),
+  RETRY_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(50).default(8),
+  /** How often the retry scheduler pops due retries from Redis. */
+  SCHEDULER_POLL_MS: ms(50, 10_000).default(500),
+  SCHEDULER_BATCH_SIZE: z.coerce.number().int().min(1).max(1000).default(100),
+
+  /** Reconciler (BUILD_SPEC 5.9). */
+  RECONCILER_INTERVAL_MS: ms(500, 600_000).default(15_000),
+  RECONCILER_BATCH_SIZE: z.coerce.number().int().min(1).max(1000).default(100),
+  /** A retrying row overdue by more than this has lost its schedule entry. */
+  RECONCILE_RETRY_GRACE_MS: ms(500, 3_600_000).default(30_000),
+  /** A pending row older than this has lost its Kafka message. */
+  RECONCILE_PENDING_GRACE_MS: ms(1_000, 3_600_000).default(120_000),
+
+  /** Circuit breaker (BUILD_SPEC 5.8). */
+  BREAKER_FAILURE_THRESHOLD: z.coerce.number().int().min(1).max(100).default(5),
+  BREAKER_COOLDOWN_MS: ms(100, 3_600_000).default(30_000),
+  BREAKER_MAX_COOLDOWN_MS: ms(100, 86_400_000).default(600_000),
+
   /** How often the outbox relay looks for new rows when the outbox is empty. */
   OUTBOX_POLL_MS: ms(50, 10_000).default(500),
   OUTBOX_BATCH_SIZE: z.coerce.number().int().min(1).max(1000).default(100),
 });
 
 export type WorkerConfig = z.infer<typeof workerConfigSchema>;
+
+/** The retry policy from config. */
+export function retryPolicyOf(config: WorkerConfig) {
+  return {
+    baseMs: config.RETRY_BASE_MS,
+    capMs: config.RETRY_CAP_MS,
+    maxAttempts: config.RETRY_MAX_ATTEMPTS,
+  };
+}
+
+/** The breaker config; a probe may take as long as a lease. */
+export function breakerConfigOf(config: WorkerConfig) {
+  return {
+    failureThreshold: config.BREAKER_FAILURE_THRESHOLD,
+    cooldownMs: config.BREAKER_COOLDOWN_MS,
+    maxCooldownMs: config.BREAKER_MAX_COOLDOWN_MS,
+    probeTimeoutMs: config.LEASE_MS,
+  };
+}

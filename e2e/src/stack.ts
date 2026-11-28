@@ -4,11 +4,16 @@ import {
   createLogger,
   createPool,
   createProducer,
+  createRedis,
+  encryptSecret,
+  endpointSecretContext,
   generateApiKey,
+  generateSigningSecret,
   query,
   TOPICS,
   type DeliveryMessage,
   type Pool,
+  type Redis,
 } from '@hookrelay/core';
 import { freePort, runScript, startApp, waitFor, type AppProcess } from './processes';
 
@@ -25,8 +30,13 @@ export interface Stack {
   db: Pool;
   apiUrl: string;
   receiverUrl: string;
-  /** Unique per test file: a fresh consumer group reads deliveries.v1 from the beginning. */
+  /**
+   * One stable group per test file. Its committed offsets survive between runs, so a run only reads
+   * the messages produced since the last one (older ones belong to dropped databases and are skipped).
+   */
   consumerGroup: string;
+  /** Redis client under this stack's private key prefix (the apps use the same prefix). */
+  redis: Redis;
   api: AppProcess;
   receiver: AppProcess;
   workers: AppProcess[];
@@ -72,6 +82,8 @@ export async function startStack(label: string): Promise<Stack> {
     KAFKA_BROKERS: required('KAFKA_BROKERS'),
     SECRET_ENC_KEY: randomBytes(32).toString('base64'), // a throwaway key per run
     SSRF_DEV_ALLOW_HOSTS: '127.0.0.1',
+    // Every run has its own Redis namespace: retry schedule, buckets and breakers never mix.
+    REDIS_KEY_PREFIX: `e2e-${label}-${Date.now()}:`,
   };
 
   const api = startApp('api', 'apps/api/src/index.ts', {
@@ -89,7 +101,8 @@ export async function startStack(label: string): Promise<Stack> {
     db: createPool(databaseUrl.href, { applicationName: 'hookrelay-e2e', onError: () => {} }),
     apiUrl: `http://127.0.0.1:${apiPort}`,
     receiverUrl: `http://127.0.0.1:${receiverPort}`,
-    consumerGroup: `hookrelay-e2e-${label}-${Date.now()}`,
+    consumerGroup: `hookrelay-e2e-${label}`,
+    redis: createRedis(appEnv.REDIS_URL, { onError: () => {}, keyPrefix: appEnv.REDIS_KEY_PREFIX }),
     api,
     receiver,
     workers: [],
@@ -97,6 +110,7 @@ export async function startStack(label: string): Promise<Stack> {
     logs: () => [api, receiver, ...stack.workers].map((p) => p.tail(25)).join('\n'),
   };
 
+  await waitForEmptyGroup(stack);
   const healthy = (url: string) => async () => (await fetch(`${url}/healthz`)).ok;
   await waitFor('api /healthz', healthy(stack.apiUrl), { timeoutMs: 60_000, context: stack.logs });
   await waitFor('receiver /healthz', healthy(stack.receiverUrl), {
@@ -104,6 +118,34 @@ export async function startStack(label: string): Promise<Stack> {
     context: stack.logs,
   });
   return stack;
+}
+
+/**
+ * Waits until the stack's consumer group has no members. On Windows a test run cannot stop a worker
+ * gracefully (SIGTERM ends the process at once), so the previous run's workers stay "members" until
+ * their session times out. Starting new workers before that would cause a rebalance in mid-test.
+ */
+async function waitForEmptyGroup(stack: Stack): Promise<void> {
+  const admin = createKafka({
+    brokers: stack.appEnv['KAFKA_BROKERS']?.split(',') ?? [],
+    clientId: 'hookrelay-e2e-admin',
+    logger: createLogger({ service: 'e2e', level: 'silent' }),
+  }).admin();
+  await admin.connect();
+  try {
+    await waitFor(
+      `consumer group ${stack.consumerGroup} to be empty`,
+      async () => {
+        const { groups } = (await admin.describeGroups([stack.consumerGroup])) as {
+          groups: { members?: unknown[] }[];
+        };
+        return (groups[0]?.members ?? []).length === 0;
+      },
+      { timeoutMs: 60_000, intervalMs: 1_000 },
+    );
+  } finally {
+    await admin.disconnect();
+  }
 }
 
 /** Starts a worker in the stack's consumer group and waits until it is running. */
@@ -128,6 +170,8 @@ export async function startWorker(
 export async function stopStack(stack: Stack | undefined): Promise<void> {
   if (!stack) return;
   await Promise.allSettled([...stack.workers, stack.api, stack.receiver].map((p) => p.stop()));
+  await flushRedis(stack).catch(() => {});
+  await stack.redis.quit().catch(() => {});
   await stack.db.end();
 }
 
@@ -181,11 +225,90 @@ export function createEndpoint(
   stack: Stack,
   tenant: Tenant,
   hook: string,
+  fields: Record<string, unknown> = {},
 ): Promise<{ id: string; signing_secret: string }> {
   return api(stack, tenant.key, 'POST', '/v1/endpoints', {
     url: `${stack.receiverUrl}/hook/${hook}`,
     event_types: ['*'],
+    ...fields,
   });
+}
+
+/** Raw API call that returns status and JSON instead of throwing (for 4xx assertions). */
+export async function apiRaw(
+  stack: Stack,
+  tenant: Tenant,
+  method: string,
+  path: string,
+  body?: unknown,
+): Promise<{ status: number; json: unknown }> {
+  const res = await fetch(`${stack.apiUrl}${path}`, {
+    method,
+    headers: {
+      authorization: `Bearer ${tenant.key}`,
+      ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+    },
+    body: body === undefined ? null : JSON.stringify(body),
+  });
+  const text = await res.text();
+  return { status: res.status, json: text ? (JSON.parse(text) as unknown) : null };
+}
+
+/** POST /v1/deliveries/:id/replay */
+export function replayDelivery(stack: Stack, tenant: Tenant, deliveryId: string) {
+  return api<{ status: string; round: number }>(
+    stack,
+    tenant.key,
+    'POST',
+    `/v1/deliveries/${deliveryId}/replay`,
+  );
+}
+
+export interface DeliveryDetail {
+  id: string;
+  status: string;
+  round: number;
+  attempt_count: number;
+  attempts: { attempt_no: number; round: number; outcome: string; status_code: number | null }[];
+}
+
+export function deliveryDetail(
+  stack: Stack,
+  tenant: Tenant,
+  deliveryId: string,
+): Promise<DeliveryDetail> {
+  return api(stack, tenant.key, 'GET', `/v1/deliveries/${deliveryId}`);
+}
+
+/**
+ * An endpoint row written straight into the database, skipping the API's SSRF check at registration:
+ * the situation the delivery-time check exists for (an old row, or DNS that changed later).
+ */
+export async function insertEndpointUnchecked(
+  stack: Stack,
+  tenant: Tenant,
+  url: string,
+): Promise<string> {
+  const [endpoint] = await query<{ id: string }>(
+    stack.db,
+    `INSERT INTO endpoints (tenant_id, url) VALUES ($1, $2) RETURNING id`,
+    [tenant.id, url],
+  );
+  if (!endpoint) throw new Error('endpoint insert failed');
+  const key = Buffer.from(stack.appEnv['SECRET_ENC_KEY'] ?? '', 'base64');
+  await query(stack.db, `INSERT INTO endpoint_secrets (endpoint_id, secret_enc) VALUES ($1, $2)`, [
+    endpoint.id,
+    encryptSecret(generateSigningSecret(), key, endpointSecretContext(endpoint.id)),
+  ]);
+  return endpoint.id;
+}
+
+/** Deletes every Redis key of this stack (a "Redis flush" that cannot touch anyone else's data). */
+export async function flushRedis(stack: Stack): Promise<number> {
+  const prefix = stack.appEnv['REDIS_KEY_PREFIX'] ?? '';
+  const keys = await stack.redis.keys('*'); // full names, prefix included
+  if (keys.length === 0) return 0;
+  return stack.redis.del(...keys.map((k) => k.slice(prefix.length)));
 }
 
 export async function sendEvent(
@@ -244,6 +367,7 @@ export async function configureHook(stack: Stack, hook: string, body: unknown): 
 
 export interface ReceivedRequest {
   seq: number;
+  received_at: string;
   webhook_id: string | null;
   attempt: string | null;
   delivery_id: string | null;

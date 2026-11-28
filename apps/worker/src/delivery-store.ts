@@ -1,10 +1,15 @@
 import {
   decryptSecret,
   endpointSecretContext,
+  enqueueDeadLetter,
+  parseRetryAfter,
   query,
+  retryDelayMs,
   withTransaction,
   type deliveryStatusSchema,
   type Pool,
+  type Random,
+  type RetryPolicy,
 } from '@hookrelay/core';
 import type { z } from 'zod';
 import type { HttpAttemptResult } from './http-client';
@@ -26,9 +31,12 @@ export interface DeliveryContext {
   endpointId: string;
   status: DeliveryStatus;
   round: number;
+  nextAttemptAt: Date | null;
   endpointUrl: string;
   endpointStatus: 'active' | 'paused';
   timeoutMs: number;
+  ratePerSec: number;
+  burst: number;
 }
 
 export async function loadDeliveryContext(
@@ -39,8 +47,9 @@ export async function loadDeliveryContext(
   const [row] = await query<DeliveryContext>(
     pool,
     `SELECT d.id AS "deliveryId", d.tenant_id AS "tenantId", d.event_id AS "eventId",
-            d.endpoint_id AS "endpointId", d.status, d.round,
-            e.url AS "endpointUrl", e.status AS "endpointStatus", e.timeout_ms AS "timeoutMs"
+            d.endpoint_id AS "endpointId", d.status, d.round, d.next_attempt_at AS "nextAttemptAt",
+            e.url AS "endpointUrl", e.status AS "endpointStatus", e.timeout_ms AS "timeoutMs",
+            e.rate_limit_per_sec AS "ratePerSec", e.rate_limit_burst AS "burst"
        FROM deliveries d
        JOIN endpoints e ON e.id = d.endpoint_id AND e.tenant_id = d.tenant_id
       WHERE d.id = $1 AND d.tenant_id = $2`,
@@ -49,7 +58,7 @@ export async function loadDeliveryContext(
   return row ?? null;
 }
 
-/** Step 3: the endpoint is paused, so the delivery waits as `parked` until it is resumed (M3). */
+/** Step 3: the endpoint is paused, so the delivery waits as `parked` until it is resumed. */
 export async function parkDelivery(
   pool: Pool,
   deliveryId: string,
@@ -61,6 +70,29 @@ export async function parkDelivery(
       WHERE id = $1 AND tenant_id = $2 AND status IN ('pending', 'retrying')`,
     [deliveryId, tenantId],
   );
+}
+
+/**
+ * Deferral (BUILD_SPEC 5.4): breaker open or no rate-limit token. The delivery waits as `retrying`
+ * until `dueAtMs`, and NO attempt is used: attempt_count and round_attempts do not change.
+ * Returns false if the delivery was no longer pending/retrying (someone else moved it).
+ */
+export async function deferDelivery(
+  pool: Pool,
+  deliveryId: string,
+  tenantId: string,
+  dueAtMs: number,
+): Promise<boolean> {
+  const rows = await query(
+    pool,
+    `UPDATE deliveries
+        SET status = 'retrying', next_attempt_at = to_timestamp($3::double precision / 1000),
+            updated_at = now()
+      WHERE id = $1 AND tenant_id = $2 AND status IN ('pending', 'retrying')
+      RETURNING id`,
+    [deliveryId, tenantId, dueAtMs],
+  );
+  return rows.length === 1;
 }
 
 export interface EventForDelivery {
@@ -85,7 +117,7 @@ export async function loadEvent(
 
 /**
  * The endpoint's active signing secrets, newest first, decrypted. "Active" = no expiry yet, or an
- * expiry in the future (the old secret during a rotation's overlap window, M4).
+ * expiry in the future (the old secret during a rotation's overlap window).
  * Throws if a secret does not decrypt (wrong SECRET_ENC_KEY): that is a worker misconfiguration.
  */
 export async function loadSigningSecrets(
@@ -109,11 +141,41 @@ export async function loadSigningSecrets(
   );
 }
 
+export interface RecordedAttempt {
+  /** The delivery's new status; null when our lease had been lost (nothing changed). */
+  status: DeliveryStatus | null;
+  leaseLost: boolean;
+  /** When `retrying`: the due time to put in the retry schedule (epoch ms). */
+  nextAttemptAtMs: number | null;
+}
+
 /**
- * Step 8, in ONE transaction: finish the attempt row and move the delivery on.
- *   success -> `delivered`
- *   failure -> `retrying` (M2 has no retry schedule yet: M3 adds backoff + the Redis ZSET, and `dead`
- *              when the attempts run out)
+ * Decides what happens after an attempt (BUILD_SPEC 5.4, 5.11):
+ *   success                          -> delivered
+ *   failure, attempts left in round  -> retrying, due after backoff (or Retry-After on 429/503)
+ *   failure, round's attempts used   -> dead
+ */
+export function nextStateAfter(
+  result: HttpAttemptResult,
+  claim: ClaimedAttempt,
+  options: { policy: RetryPolicy; nowMs: number; random?: Random },
+): { status: 'delivered' | 'retrying' | 'dead'; nextAttemptAtMs: number | null } {
+  if (result.outcome === 'success') return { status: 'delivered', nextAttemptAtMs: null };
+  if (claim.roundAttempts >= options.policy.maxAttempts)
+    return { status: 'dead', nextAttemptAtMs: null };
+  const honourRetryAfter = result.statusCode === 429 || result.statusCode === 503;
+  const delay = retryDelayMs(claim.roundAttempts, options.policy, {
+    random: options.random,
+    retryAfterMs: honourRetryAfter ? parseRetryAfter(result.retryAfter, options.nowMs) : null,
+  });
+  return { status: 'retrying', nextAttemptAtMs: options.nowMs + delay };
+}
+
+/**
+ * Step 8, in ONE transaction: finish the attempt row, move the delivery on, and, if it is now dead,
+ * write the dead-letter outbox row in the same transaction (so "dead" and "on the DLQ topic" cannot
+ * disagree). The retry schedule (Redis) is updated by the caller AFTER the commit.
+ *
  * The delivery is only updated while this worker still holds the lease. If the lease expired during
  * the HTTP call and another worker claimed the delivery, our late result must not overwrite theirs:
  * we still record OUR attempt, and report `leaseLost`.
@@ -125,10 +187,13 @@ export async function recordAttemptResult(
     workerId: string;
     claim: ClaimedAttempt;
     result: HttpAttemptResult;
+    policy: RetryPolicy;
+    nowMs: number;
+    random?: Random;
   },
-): Promise<{ status: DeliveryStatus | null; leaseLost: boolean }> {
+): Promise<RecordedAttempt> {
   const { claim, result } = input;
-  const nextStatus: DeliveryStatus = result.outcome === 'success' ? 'delivered' : 'retrying';
+  const next = nextStateAfter(result, claim, input);
   const lastError = result.outcome === 'success' ? null : describeFailure(result);
 
   return withTransaction(pool, async (client) => {
@@ -155,16 +220,28 @@ export async function recordAttemptResult(
               last_status_code = $4,
               last_error = $5,
               delivered_at = CASE WHEN $3 = 'delivered' THEN now() ELSE delivered_at END,
-              next_attempt_at = NULL,
+              dead_at = CASE WHEN $3 = 'dead' THEN now() ELSE dead_at END,
+              next_attempt_at = CASE WHEN $7::double precision IS NULL THEN NULL
+                                     ELSE to_timestamp($7::double precision / 1000) END,
               lease_owner = NULL,
               lease_expires_at = NULL,
               updated_at = now()
         WHERE id = $1 AND tenant_id = $2 AND status = 'in_flight' AND lease_owner = $6
         RETURNING status`,
-      [input.deliveryId, claim.tenantId, nextStatus, result.statusCode, lastError, input.workerId],
+      [
+        input.deliveryId,
+        claim.tenantId,
+        next.status,
+        result.statusCode,
+        lastError,
+        input.workerId,
+        next.nextAttemptAtMs,
+      ],
     );
     const row = updated[0];
-    return { status: row?.status ?? null, leaseLost: row === undefined };
+    if (!row) return { status: null, leaseLost: true, nextAttemptAtMs: null };
+    if (row.status === 'dead') await enqueueDeadLetter(client, input.deliveryId);
+    return { status: row.status, leaseLost: false, nextAttemptAtMs: next.nextAttemptAtMs };
   });
 }
 

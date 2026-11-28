@@ -92,11 +92,13 @@ export async function deletePublishedOutbox(
 ): Promise<number> {
   const rows = await query<{ id: string }>(
     pool,
-    `DELETE FROM outbox
-      WHERE id IN (SELECT id FROM outbox
-                    WHERE published_at < now() - make_interval(hours => $1)
-                    ORDER BY id LIMIT $2)
-      RETURNING id`,
+    `WITH picked AS (
+       SELECT id FROM outbox
+        WHERE published_at < now() - make_interval(hours => $1)
+        ORDER BY id LIMIT $2
+     )
+     DELETE FROM outbox USING picked WHERE outbox.id = picked.id
+     RETURNING outbox.id`,
     [olderThanHours, limit],
   );
   return rows.length;

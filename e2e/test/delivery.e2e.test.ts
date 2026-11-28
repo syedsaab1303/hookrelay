@@ -24,7 +24,8 @@ describe('e2e: event to verified webhook', () => {
 
   beforeAll(async () => {
     stack = await startStack('delivery');
-    await startWorker(stack, 'e2e-worker-1');
+    // Retries far in the future: these tests look at first attempts only (retries: retries.e2e.test.ts).
+    await startWorker(stack, 'e2e-worker-1', { RETRY_BASE_MS: '600000' });
   }, 180_000);
 
   afterAll(async () => {
