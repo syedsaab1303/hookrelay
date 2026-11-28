@@ -39,12 +39,33 @@ jobs:
       - name: Unit tests
         run: pnpm test
 
+      # The dashboard uses Vitest (Vite's own runner) + React Testing Library.
+      - name: Web tests
+        run: pnpm --filter web test
+
       - name: Build
         run: pnpm build
 
       - name: Dependency audit (non-blocking)
         run: pnpm audit --prod
         continue-on-error: true
+
+  # The dashboard's container image (nginx serving the Vite build), exactly as compose builds it.
+  web-image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the web image
+        run: docker build -f web/Dockerfile -t hookrelay-web:ci .
+      - name: Serve it and check the SPA routes and the /v1 proxy
+        run: |
+          docker run -d --name web -p 127.0.0.1:8080:80 -e API_UPSTREAM=http://127.0.0.1:9 hookrelay-web:ci
+          for i in $(seq 1 20); do curl -fs http://127.0.0.1:8080/ >/dev/null && break; sleep 1; done
+          curl -fs http://127.0.0.1:8080/ | grep -q '<div id="root">'
+          curl -fs http://127.0.0.1:8080/deliveries/some-id | grep -q '<div id="root">'
+          # Nothing listens upstream in this job, so the proxy answers 502: proof that /v1 is proxied.
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/v1/me)" = 502
 
   # Real PostgreSQL, Redis and Kafka from docker-compose.test.yml: integration and e2e tests.
   integration:

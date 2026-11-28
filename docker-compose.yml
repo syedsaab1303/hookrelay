@@ -6,7 +6,8 @@
 # Credentials here are for local development only.
 # Host ports default to the standard ones and can be changed in .env (Compose reads it
 # automatically) if another project already uses them. Keep the *_URL variables in sync.
-# api, worker, mock-receiver and web join this file in later milestones.
+# The dashboard (web) is opt-in: docker compose --profile web up -d --wait --build
+# api, worker and mock-receiver run on your machine (`pnpm dev`) until they get containers (M7).
 
 name: hookrelay
 
@@ -106,6 +107,26 @@ services:
       - 'host.docker.internal:host-gateway'
     healthcheck:
       test: ['CMD', 'wget', '-qO-', 'http://localhost:9090/-/healthy']
+      interval: 10s
+      timeout: 3s
+      retries: 6
+
+  # React dashboard (M5), built and served by nginx on http://127.0.0.1:8080. nginx proxies /v1 to
+  # the API running on your machine (`pnpm dev`), so the browser talks to one origin (no CORS).
+  # For day-to-day work `pnpm dev` also serves the dashboard with hot reload on :5173.
+  web:
+    profiles: ['web']
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    environment:
+      API_UPSTREAM: 'http://host.docker.internal:${API_PORT:-3000}'
+    ports:
+      - '127.0.0.1:${WEB_HOST_PORT:-8080}:80'
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+    healthcheck:
+      test: ['CMD', 'wget', '-qO-', 'http://127.0.0.1/']
       interval: 10s
       timeout: 3s
       retries: 6

@@ -1,0 +1,32 @@
+# The dashboard and the API on ONE origin: the browser never calls another host, so no CORS.
+# ${API_UPSTREAM} is filled in by the nginx image at start (envsubst); nginx's own $variables stay.
+server {
+  listen 80;
+  server_name _;
+  root /usr/share/nginx/html;
+
+  # Defence in depth for the API key in sessionStorage (ADR-044): scripts only from this origin,
+  # no inline scripts, no framing.
+  add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'" always;
+  add_header X-Content-Type-Options nosniff always;
+  add_header Referrer-Policy no-referrer always;
+
+  location /v1/ {
+    proxy_pass ${API_UPSTREAM};
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+  }
+
+  # File names carry a content hash: cache forever. (`expires`, not add_header, keeps the headers above.)
+  location /assets/ {
+    expires 1y;
+    try_files $uri =404;
+  }
+
+  # Single-page app: any other path serves index.html (never cached) and React Router takes over.
+  location / {
+    expires -1;
+    try_files $uri /index.html;
+  }
+}
