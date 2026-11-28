@@ -18,7 +18,7 @@
     "typecheck": "pnpm -r typecheck",
     "test": "jest --selectProjects unit",
     "test:integration": "node scripts/migrate.mjs up --test && jest --selectProjects integration --runInBand",
-    "test:e2e": "node scripts/not-yet.mjs test:e2e M2",
+    "test:e2e": "jest --selectProjects e2e --runInBand",
     "migrate": "node scripts/migrate.mjs up",
     "migrate:down": "node scripts/migrate.mjs down",
     "migrate:create": "node-pg-migrate create --migrations-dir infra/migrations --migration-file-language sql",

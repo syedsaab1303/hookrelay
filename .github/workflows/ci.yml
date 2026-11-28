@@ -46,7 +46,7 @@ jobs:
         run: pnpm audit --prod
         continue-on-error: true
 
-  # Real PostgreSQL, Redis and Kafka from docker-compose.test.yml.
+  # Real PostgreSQL, Redis and Kafka from docker-compose.test.yml: integration and e2e tests.
   integration:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -78,6 +78,10 @@ jobs:
 
       - name: Integration tests
         run: pnpm test:integration
+
+      # Real api, worker and mock-receiver processes on their own fresh database (hookrelay_e2e).
+      - name: End-to-end tests
+        run: pnpm test:e2e
 
       - name: Stack logs on failure
         if: failure()

@@ -1,6 +1,7 @@
 packages:
   - apps/*
   - packages/*
+  - e2e
 
 # pnpm 11+ blocks dependency install scripts unless they are allowed here.
 # Only packages that must compile or download a native binary are allowed.

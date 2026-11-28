@@ -1,9 +1,11 @@
 // @ts-check
 
 /**
- * One Jest config, two projects:
+ * One Jest config, three projects:
  *   pnpm test              -> unit tests (*.test.ts): no Docker needed, fast
  *   pnpm test:integration  -> integration tests (*.int.test.ts): need `docker compose up -d --wait`
+ *   pnpm test:e2e          -> end-to-end tests (e2e/test/*.e2e.test.ts): real api, worker and
+ *                             mock-receiver processes; need the compose stack too
  *
  * TypeScript is compiled by SWC (fast, no type checking). Types are checked by `pnpm typecheck`.
  */
@@ -58,6 +60,13 @@ module.exports = {
       ...shared,
       displayName: 'integration',
       testMatch: ['**/test/**/*.int.test.ts'],
+      setupFiles: ['<rootDir>/scripts/jest-load-env.js'],
+    },
+    {
+      ...shared,
+      displayName: 'e2e',
+      roots: ['<rootDir>/e2e'],
+      testMatch: ['**/test/**/*.e2e.test.ts'],
       setupFiles: ['<rootDir>/scripts/jest-load-env.js'],
     },
   ],

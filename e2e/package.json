@@ -1,0 +1,14 @@
+{
+  "name": "@hookrelay/e2e",
+  "version": "0.0.0",
+  "private": true,
+  "description": "End-to-end tests: the real api, worker and mock-receiver processes against the compose stack.",
+  "license": "MIT",
+  "type": "commonjs",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@hookrelay/core": "workspace:*"
+  }
+}
