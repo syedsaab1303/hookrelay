@@ -49,3 +49,28 @@
   expires, another worker redelivers, the receiver sees the same `webhook-id` twice and dedupes.
 - Why it matters: this is the at-least-once contract end to end. Duplicates are possible by design;
   losses are not, and the stable `webhook-id` lets receivers make duplicates harmless.
+
+## M3: Retries, DLQ, replay, reconciler
+
+- Backoff with equal jitter (`backoff.ts`): `exp/2 + random(0, exp/2)`, capped, a budget per round,
+  `Retry-After` honoured on 429/503. Seeded-RNG tests show the bounds for attempts 1 to 8.
+- Retry schedule = one Redis sorted set (score = due time); a Lua script pops due ids atomically and
+  the scheduler re-enqueues them through the outbox. Early duplicates are skipped (`not_due`).
+- Out of attempts: `dead` + a DLQ outbox row in the same transaction. Replay (single and bulk) starts
+  a new round with a fresh budget; history and `webhook-id` stay.
+- Reconciler: expired leases, overdue retries (lost Redis entries), stale pending (lost Kafka
+  messages), parked on active endpoints. Proof: flush Redis mid-retry, the delivery still arrives.
+- Two real bugs: `LIMIT` inside `IN (SELECT ...)` was not a hard limit on a fresh database (fixed
+  with CTEs); a re-claimed expired lease left the crashed attempt `in_flight` (now `lease_expired`).
+
+## M4: Protection layer
+
+- Token bucket in Lua on Redis's clock, shared by all workers; no token = deferral, not an attempt.
+- Circuit breaker: closed, open (no calls, deferred), half-open with exactly one probe; cooldown
+  doubles with jitter. Waits are relative, because the Redis VM clock was 615 ms behind.
+- Redis down = fail open: PostgreSQL decides delivery; Redis only protects and schedules.
+- SSRF guard: only public addresses (IPv4-in-IPv6 unpacked), checked at registration, before every
+  delivery and in the socket's own lookup (DNS rebinding), redirects never followed.
+- Secret rotation with an overlap window (two signatures), endpoint health, test events.
+- Why it matters: a webhook platform calls URLs chosen by strangers, at volume. These are the
+  controls that keep it from being turned into a weapon or from flattening a small customer.

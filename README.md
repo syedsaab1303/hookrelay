@@ -8,10 +8,11 @@ and replay, per-endpoint rate limits and circuit breakers. PostgreSQL is the sou
 Kafka carries the work, Redis schedules and throttles. An AI agent helps debug failing endpoints,
 but can only _propose_ changes that a human approves.
 
-> **Status:** **M0** (infrastructure), **M1** (auth, RBAC, tenant isolation, ingest, transactional
-> outbox to Kafka) and **M2** (Kafka worker with lease claim, Standard Webhooks signing, mock receiver,
-> end-to-end tests) are done. Retries, DLQ and replay come in M3; see [the roadmap](#roadmap). Nothing
-> below is claimed until its test passes.
+> **Status:** **M0-M4** are done: auth, RBAC and tenant isolation; ingest with a transactional outbox;
+> a Kafka worker with lease claims and Standard Webhooks signing; retries with jittered backoff on a
+> Redis sorted set, a dead-letter queue, replay and a self-healing reconciler; per-endpoint rate
+> limits, circuit breakers and an SSRF guard. Next: the dashboard (M5) and the AI agent (M6). See
+> [the roadmap](#roadmap). Nothing below is claimed until its test passes.
 
 ## Architecture (target)
 
@@ -120,8 +121,8 @@ compose stack, and `e2e/test/*.e2e.test.ts` start the apps as processes against 
 | M0        | Monorepo, tooling, compose stack, schema, health checks, CI         | done   |
 | M1        | API keys + RBAC, tenant scoping, endpoints CRUD, ingest, outbox     | done   |
 | M2        | Kafka worker, lease claim, Standard Webhooks signing, mock receiver | done   |
-| M3        | Backoff with jitter on a Redis ZSET, DLQ, replay, reconciler        |        |
-| M4        | Rate limiter, circuit breaker, SSRF guard, secret rotation          |        |
+| M3        | Backoff with jitter on a Redis ZSET, DLQ, replay, reconciler        | done   |
+| M4        | Rate limiter, circuit breaker, SSRF guard, secret rotation          | done   |
 | M5        | React dashboard                                                     |        |
 | M6        | AI debugging agent with approvals, limits, audit trail and evals    |        |
 | M7        | Metrics, chaos scripts, load test, docs                             |        |
@@ -130,6 +131,7 @@ compose stack, and `e2e/test/*.e2e.test.ts` start the apps as processes against 
 
 - [docs/DECISIONS.md](docs/DECISIONS.md): architecture decisions and trade-offs
 - [docs/RECEIVER_GUIDE.md](docs/RECEIVER_GUIDE.md): how to verify and dedupe HookRelay webhooks
+- [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md): SSRF, tenant isolation, secrets, hostile receivers
 - [docs/LEARNING_LOG.md](docs/LEARNING_LOG.md): what was built in each milestone and why
 - [docs/BACKLOG.md](docs/BACKLOG.md): ideas deliberately left out
 - [BUILD_SPEC.md](BUILD_SPEC.md): the full specification

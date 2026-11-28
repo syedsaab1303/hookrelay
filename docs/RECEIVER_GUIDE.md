@@ -90,8 +90,31 @@ error must still be processed.
 
 ## Retries
 
-A failed attempt is retried with exponential backoff and jitter (M3). After the last attempt the
-delivery is `dead` and can be replayed; a replay sends the **same** `webhook-id` again.
+A failed attempt (anything but 2xx, or a timeout) is retried with exponential backoff and equal
+jitter: retry `n` waits between half of and the full `min(1 h, 5 s x 2^(n-1))`. With the defaults
+(8 attempts per round):
+
+| Retry | Waits between |
+| ----- | ------------- |
+| 1     | 2.5 s - 5 s   |
+| 2     | 5 s - 10 s    |
+| 3     | 10 s - 20 s   |
+| 4     | 20 s - 40 s   |
+| 5     | 40 s - 80 s   |
+| 6     | 80 s - 160 s  |
+| 7     | 160 s - 320 s |
+
+- A `429` or `503` with `Retry-After` makes us wait at least that long (never more than 1 h).
+- After the 8th failed attempt the delivery is `dead`. An operator can replay it; a replay sends the
+  **same** `webhook-id` again (dedupe covers it).
+- If your endpoint keeps failing, its circuit breaker opens: we stop calling it for 30 s (then 60 s,
+  120 s ... up to 10 min), then send one probe. Deliveries wait meanwhile; they do not use attempts.
+- We respect your endpoint's rate limit (default 10 requests per second, bursts of 20).
+
+## Secret rotation
+
+After a rotation, `webhook-signature` carries two entries (old and new secret) until the old one
+expires (24 h by default). Accept either while you switch.
 
 ## Ordering
 

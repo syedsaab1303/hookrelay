@@ -191,7 +191,7 @@ trade-offs, and when I would choose differently. Newest milestone at the bottom.
 - Not yet: resolving the host and blocking private, loopback and metadata addresses, at
   registration and again on every delivery (DNS can change). That is the SSRF guard (M4). Until it
   lands, `https://10.0.0.5/` passes registration, so between M2 (first real deliveries) and M4 the
-  project must only run locally. The gap closes before any SSRF claim goes on the resume.
+  project must only run locally. The gap closes before any SSRF claim goes on the resume. **Closed in M4 (ADR-039).**
 - Audit entries for endpoints record the host only, because a full URL can carry tokens.
 
 ### ADR-019: Ingest in one transaction: the transactional outbox
@@ -366,6 +366,159 @@ lease_owner = <this worker>`. If our lease expired and another worker took over,
   to other databases find no row and are skipped.
 - The crash test uses a 4 s lease and a 10 s session timeout, so it takes about 20 s, not minutes.
 - CI runs it in the integration job, after the integration tests.
+
+---
+
+## M3: Retries, DLQ, replay, reconciler
+
+### ADR-031: Exponential backoff with equal jitter, a budget per round
+
+- `delay(n) = exp/2 + random(0, exp/2)` with `exp = min(cap, base * 2^(n-1))`, `n` = retry number in
+  the current round (BUILD_SPEC 5.4). Defaults 5 s / 1 h / 8 attempts; demo profile 1 s / 20 s / 6
+  (`RETRY_BASE_MS`, `RETRY_CAP_MS`, `RETRY_MAX_ATTEMPTS`). The RNG is injectable; tests use a seeded one.
+- **Why equal jitter:** full jitter (`random(0, exp)`) spreads a thundering herd best but can retry
+  almost immediately; equal jitter keeps at least half the backoff and still spreads the herd over
+  `exp/2`. Decorrelated jitter needs the previous delay as state; not worth it here.
+- `Retry-After` (429/503 only, seconds or HTTP date) wins when it is longer, capped at `cap`.
+- The budget is per **round** (`round_attempts`): a replay starts a new round with a fresh budget,
+  while `attempt_count` and the attempt history keep growing (BUILD_SPEC 5.11).
+
+### ADR-032: The retry schedule is a Redis sorted set, popped atomically, re-enqueued via the outbox
+
+- Failure: `retrying` + `next_attempt_at` in PostgreSQL (one transaction with the attempt), then
+  `ZADD retry:schedule <due ms> <delivery id>` after the commit. ZADD of an existing member moves it.
+- Scheduler loop (every `SCHEDULER_POLL_MS`, 500 ms): one Lua script does `ZRANGEBYSCORE -inf now
+LIMIT 0 n` + `ZREM` and returns the ids. Two separate commands would let two schedulers read the same
+  ids before either removes them. The ids go back to Kafka **through the outbox** (`reason: retry`),
+  only if the row is still `retrying`.
+- A crash after the pop and before the outbox insert loses nothing: the row is `retrying` and becomes
+  overdue; the reconciler re-enqueues it (ADR-034). Redis only schedules, it never decides.
+- **`not_due` skip:** a worker skips a `retrying` delivery whose `next_attempt_at` is more than 1 s in
+  the future. Without it, an early duplicate message (reconciler + scheduler, or a replayed Kafka
+  message) would retry before the backoff ended.
+
+### ADR-033: Dead letters and replay
+
+- When the round's last attempt fails: `dead` + `dead_at`, and an outbox row for `deliveries.dlq.v1`
+  **in the same transaction**, so "dead" and "on the DLQ topic" cannot disagree. The DLQ record is
+  metadata only (ids, round, attempt count, last status, last error), never the payload.
+- The DLQ list in the API is `GET /v1/deliveries?status=dead`.
+- `POST /v1/deliveries/:id/replay` (operator+): dead only, else 409 `not_dead`. Status `pending`,
+  `round + 1`, `round_attempts = 0`, outbox `reason: replay`, audit `delivery.replay`. The
+  `webhook-id` stays the same, so receivers can dedupe a replay too.
+- `POST /v1/endpoints/:id/replay` `{max}` (default 100, hard cap 1000): oldest dead first, audited
+  with the count.
+
+### ADR-034: The reconciler, and a LIMIT bug it surfaced
+
+- Every `RECONCILER_INTERVAL_MS` (15 s), in bounded batches, all with `FOR UPDATE SKIP LOCKED` so any
+  number of workers can run it: (1) `in_flight` with an expired lease: attempt `lease_expired` (it
+  counts), then `retrying` with backoff or `dead`; (2) `retrying` overdue by more than 30 s, or with
+  no `next_attempt_at` at all (rows from M2): re-enqueue (`reason: reconcile`) and move
+  `next_attempt_at` to now so the next run does not enqueue it again; (3) `pending` untouched for 2 min:
+  re-enqueue; (4) `parked` on an active endpoint: release.
+- **Bug 1 (found by the CI-like run):** `UPDATE ... WHERE id IN (SELECT ... LIMIT n FOR UPDATE SKIP
+LOCKED)` replayed 3 rows with `max = 2`, but only on a fresh database. Without table statistics the
+  planner picked a plan that evaluated the subquery more than once, so `LIMIT` was not a hard limit.
+  Every batch now picks its rows in a CTE (`WITH picked AS (SELECT ... LIMIT n FOR UPDATE SKIP LOCKED)
+UPDATE ... FROM picked`), which PostgreSQL evaluates once.
+- **Gap closed:** when a worker re-claims an expired lease directly (the uncommitted Kafka message
+  came back before the reconciler ran), the claim itself closes the crashed attempt as
+  `lease_expired` in the same transaction. Before that it stayed `in_flight` forever.
+
+### ADR-035: Pause, parked and resume
+
+- Pause = one UPDATE on the endpoint (audited). New deliveries are created `parked`; pending and
+  retrying ones are parked by the worker when their message arrives (lazy, BUILD_SPEC 5.10).
+- Resume releases up to 1000 parked deliveries in the same transaction (`reason: release`); the
+  reconciler's rule 4 releases the rest.
+
+---
+
+## M4: Protection layer
+
+### ADR-036: Per-endpoint token bucket in Lua, deferral without an attempt
+
+- `rl:<endpoint_id>` hash (`tokens`, `ts`). One Lua script refills by elapsed time using Redis
+  `TIME` (worker clocks do not matter), takes one token or returns the wait. `rate_limit_per_sec`
+  and `rate_limit_burst` come from the endpoint.
+- No token = **deferral**: `retrying` + `next_attempt_at` + ZADD, attempt counters untouched. A token
+  taken by a worker that then loses the claim is wasted (accepted, BUILD_SPEC 5.2).
+- **Honest nuance 1:** the Kafka key is `endpoint_id`, so one endpoint's messages share a partition
+  and usually one worker. The shared bucket matters when the partition moves (rebalance, seen in the
+  e2e run: both workers delivered for the same endpoint) and is proven directly by an integration test
+  in which two workers process one endpoint's deliveries at the same time.
+- **Honest nuance 2:** the bucket limits when attempts START. Arrival times at the receiver jitter by
+  the signing + network time, so a receiver counting single seconds can see a few more than
+  `burst + rate`. The e2e test checks the bound on claim times (Postgres clock) and the receiver's
+  average rate.
+- **Trade-off:** many deferred deliveries wake up for the same next token and most are deferred again
+  (churn through the outbox). Fine at this scale; backlog: reserve future tokens instead.
+
+### ADR-037: Circuit breaker with exactly one half-open probe, relative times
+
+- `cb:<endpoint_id>` hash: state, consecutive failures, re-open count, `open_until`, `probe_until`.
+  `BREAKER_FAILURE_THRESHOLD` (5) consecutive failed attempts open it; the cooldown starts at
+  `BREAKER_COOLDOWN_MS` (30 s), doubles on each re-open up to `BREAKER_MAX_COOLDOWN_MS` (10 min), plus
+  up to 10 % jitter so many breakers do not reopen together.
+- After the cooldown the ALLOW script hands out a single probe ticket (`probe_until` = now + lease);
+  everyone else is deferred about 1 s. Probe success deletes the hash (closed, history forgotten);
+  probe failure re-opens with a longer cooldown. If the prober dies, the ticket expires and the next
+  caller probes.
+- `ssrf_blocked` attempts do not move the breaker (they say nothing about the receiver's health).
+- **Bug 2 (clock skew):** the scripts first returned absolute Redis timestamps (`open_until`) and the
+  worker compared them with its own clock. Docker Desktop's VM clock ran ~615 ms behind Windows here,
+  so workers came back early and were deferred again. The scripts now return relative waits ("retry in
+  N ms"), which are right on any clock.
+- State is exposed in `GET /v1/endpoints`, `GET /v1/endpoints/:id` (`breaker_state`) and
+  `GET /v1/endpoints/:id/health`; `unknown` when Redis cannot be asked.
+
+### ADR-038: Redis down = fail open
+
+- If a breaker, rate-limit or schedule call to Redis fails, the worker delivers anyway, logs
+  `redis unavailable: failing open` and reports the component (`onFailOpen`, a metric in M7).
+- **Why:** PostgreSQL decides what is delivered; Redis only protects and schedules. Failing closed
+  would turn a Redis outage into a delivery outage for every customer. **Cost:** while Redis is down,
+  endpoints are not rate-limited and dead endpoints are not shielded. Retries scheduled during the
+  outage are recovered by the reconciler from PostgreSQL.
+- **Differently when:** receivers with strict contractual rate limits: fail closed for those endpoints.
+
+### ADR-039: SSRF guard: public addresses only, checked three times
+
+- **Classifier** (`packages/core/src/ip-classifier.ts`, table-driven tests): IPv4 private, loopback,
+  link-local (cloud metadata), CGNAT, documentation, benchmarking, multicast, reserved; IPv6 only
+  global unicast `2000::/3` minus documentation and Teredo; IPv4 inside IPv6 (mapped `::ffff:`,
+  compatible `::a.b.c.d`, NAT64 `64:ff9b::`, 6to4 `2002::`) is judged by the IPv4 inside.
+- **1. Registration** (API create/update): static URL rules, then resolve the host and reject if ANY
+  address is blocked (one public + one private address is still blocked). Unresolvable names are
+  rejected too. The WHATWG URL parser already turns `2130706433` or `0x7f.1` into `127.0.0.1`.
+- **2. Before every delivery** (worker): the same check, because DNS can change after registration.
+  Blocked = attempt `ssrf_blocked` without any network call (counts as a failed attempt). A name that
+  does not resolve is `network_error` / `ENOTFOUND` (a DNS failure, not an attack).
+- **3. At connect time:** undici's `connect.lookup` is a guarded lookup that resolves, refuses blocked
+  addresses and hands the socket exactly the addresses it checked. That closes DNS rebinding (public
+  when checked, `127.0.0.1` a moment later); tested with a fake resolver that changes its answer.
+- Redirects are never followed (ADR-027), so a 302 to an internal address is just a failed attempt.
+- `SSRF_DEV_ALLOW_HOSTS` (empty by default) skips the IP check for named dev hosts such as the mock
+  receiver on `127.0.0.1`. This closes the gap noted in ADR-018.
+
+### ADR-040: Signing secret rotation with an overlap window
+
+- `POST /v1/endpoints/:id/rotate-secret` (admin only, audited) `{overlap_seconds}` (default 24 h, max
+  7 days): active secrets get `expires_at = now + overlap`, a new current secret is created and
+  returned once. During the overlap every delivery carries one signature per active secret, so the
+  customer can switch at their own pace. `overlap_seconds: 0` retires the old secret at once.
+
+### ADR-041: Test isolation for Redis and for the e2e consumer group
+
+- `REDIS_KEY_PREFIX` (empty by default) is applied by ioredis to every key, including the KEYS of Lua
+  scripts (verified). Integration tests and every e2e run use their own prefix, so they never touch
+  the dev schedule, buckets or breakers, and "flush Redis" in a test deletes only its own keys.
+- e2e consumer groups are stable per test file, so a run only reads messages produced since the last
+  run (a fresh group would re-read days of topic history). Because Windows cannot stop a child process
+  gracefully, the previous run's workers stay group members until their session times out; the harness
+  waits until the group is empty before starting new workers.
+- `POST /v1/endpoints/:id/test` sends `hookrelay.test` to that endpoint only (no fan-out).
 
 ---
 
