@@ -33,3 +33,19 @@
   offsets manually.
 - Why it matters: the dual-write problem is solved before any delivery code exists, so M2 can assume
   "every accepted event reaches Kafka at least once".
+
+## M2: Delivery core and signing
+
+- Worker consumer (`apps/worker/src/delivery-consumer.ts`): reads pointers from `deliveries.v1`, and
+  commits the offset only after the attempt is recorded in PostgreSQL. Bad messages go to the DLQ topic;
+  unexpected errors are redelivered, never skipped.
+- One message (`process-message.ts`, BUILD_SPEC 5.2): load from Postgres, skip duplicates and stale
+  rounds, park if paused, claim the lease, sign, POST, record. The skips make the consumer idempotent.
+- `claimDelivery()` (lease: one atomic UPDATE + attempt insert in one transaction) and
+  `sign()`/`verify()` (Standard Webhooks HMAC, constant-time compare, 5-minute tolerance), tests first.
+- undici client: no redirects, connect + total timeouts, body read capped, 2 KB sanitised snippet.
+- Mock receiver: verifies the raw body, dedupes by `webhook-id`, 11 failure modes, control page.
+- e2e (`pnpm test:e2e`): real processes; a worker killed mid-delivery loses nothing: the lease
+  expires, another worker redelivers, the receiver sees the same `webhook-id` twice and dedupes.
+- Why it matters: this is the at-least-once contract end to end. Duplicates are possible by design;
+  losses are not, and the stable `webhook-id` lets receivers make duplicates harmless.

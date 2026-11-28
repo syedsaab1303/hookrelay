@@ -8,9 +8,10 @@ and replay, per-endpoint rate limits and circuit breakers. PostgreSQL is the sou
 Kafka carries the work, Redis schedules and throttles. An AI agent helps debug failing endpoints,
 but can only _propose_ changes that a human approves.
 
-> **Status:** milestones **M0** (infrastructure) and **M1** (auth, RBAC, tenant isolation, ingest,
-> transactional outbox to Kafka) are done. Delivery to customer endpoints starts in M2; see
-> [the roadmap](#roadmap). Nothing below is claimed until its test passes.
+> **Status:** **M0** (infrastructure), **M1** (auth, RBAC, tenant isolation, ingest, transactional
+> outbox to Kafka) and **M2** (Kafka worker with lease claim, Standard Webhooks signing, mock receiver,
+> end-to-end tests) are done. Retries, DLQ and replay come in M3; see [the roadmap](#roadmap). Nothing
+> below is claimed until its test passes.
 
 ## Architecture (target)
 
@@ -47,8 +48,13 @@ pnpm init:env                     # creates .env (never committed) and generates
 docker compose up -d --wait       # Postgres, Redis, Kafka (topics created), Prometheus
 pnpm migrate                      # apply SQL migrations
 pnpm seed                         # demo tenant: one API key per role + 2 endpoints (printed once)
-pnpm dev                          # api on http://127.0.0.1:3000
+pnpm dev                          # api :3000, worker, mock receiver :4000
 ```
+
+`pnpm seed` also gives the mock receiver each demo endpoint's signing secret (when it is running), so
+it can verify signatures. Its control page, http://127.0.0.1:4000, shows every webhook it received,
+whether the signature verified and whether it was a duplicate, and lets you switch a hook to a failure
+mode (500s, timeouts, 429, redirects, ...).
 
 Check it (on Windows PowerShell type `curl.exe`, not `curl`):
 
@@ -57,6 +63,8 @@ curl http://127.0.0.1:3000/healthz   # {"status":"ok"}
 curl http://127.0.0.1:3000/readyz    # {"status":"ok","checks":{"postgres":"ok","redis":"ok","kafka":"ok"}}
 curl -H "Authorization: Bearer hr_live_..." http://127.0.0.1:3000/v1/me          # paste a key from pnpm seed
 curl -H "Authorization: Bearer hr_live_..." http://127.0.0.1:3000/v1/endpoints
+# send an event (ingest/operator/admin key); watch it arrive on the receiver's control page
+curl -X POST -H "Authorization: Bearer hr_live_..." -H "content-type: application/json"      -d '{"type":"order.created","payload":{"order_id":"ord_1"}}' http://127.0.0.1:3000/v1/events
 ```
 
 **Port already in use?** Another local project may hold 5432, 6379, 9094 or 9090. Change the
@@ -76,14 +84,14 @@ where another program can be listening (for example WSL's port relay), and conne
 | `pnpm typecheck`             | `tsc --noEmit` in every package                           |
 | `pnpm test`                  | unit tests (Jest, no Docker needed)                       |
 | `pnpm test:integration`      | integration tests on their own `hookrelay_test` database  |
+| `pnpm test:e2e`              | real api, worker and receiver processes, fresh database   |
 | `pnpm build`                 | compile every package to `dist/`                          |
 | `pnpm migrate` / `:down`     | apply all pending migrations / roll back the latest one   |
 | `pnpm migrate:create <name>` | new SQL migration file in `infra/migrations`              |
 | `pnpm init:env`              | create `.env`, or add variables missing from it           |
 | `pnpm seed`                  | new demo tenant with keys and endpoints                   |
 
-`test:e2e`, `eval`, `eval:live` and `loadtest` exist but exit with a message until their milestone
-is built.
+`eval`, `eval:live` and `loadtest` exist but exit with a message until their milestone is built.
 
 ## Repository layout
 
@@ -91,9 +99,10 @@ is built.
 apps/
   api/            Fastify HTTP API (auth, ingest, admin, agent endpoints)
   worker/         Kafka consumer, retry scheduler, outbox relay, reconciler
-  mock-receiver/  fake customer endpoint for demos and tests
+  mock-receiver/  fake customer endpoint: verifies signatures, dedupes, failure modes
 packages/
-  core/           shared: config (zod), logger (pino), db, Redis and Kafka clients
+  core/           shared: config, logger, db, Redis/Kafka clients, signing, schemas
+e2e/              end-to-end tests that run the apps as real processes
 infra/
   migrations/     plain SQL migrations
   kafka/          topic init script
@@ -102,7 +111,7 @@ docs/             decisions, learning log, interview notes, backlog
 ```
 
 Tests live next to each package in `test/`: `*.test.ts` are unit tests, `*.int.test.ts` need the
-compose stack.
+compose stack, and `e2e/test/*.e2e.test.ts` start the apps as processes against it.
 
 ## Roadmap
 
@@ -110,7 +119,7 @@ compose stack.
 | --------- | ------------------------------------------------------------------- | ------ |
 | M0        | Monorepo, tooling, compose stack, schema, health checks, CI         | done   |
 | M1        | API keys + RBAC, tenant scoping, endpoints CRUD, ingest, outbox     | done   |
-| M2        | Kafka worker, lease claim, Standard Webhooks signing, mock receiver |        |
+| M2        | Kafka worker, lease claim, Standard Webhooks signing, mock receiver | done   |
 | M3        | Backoff with jitter on a Redis ZSET, DLQ, replay, reconciler        |        |
 | M4        | Rate limiter, circuit breaker, SSRF guard, secret rotation          |        |
 | M5        | React dashboard                                                     |        |
@@ -120,6 +129,7 @@ compose stack.
 ## Documentation
 
 - [docs/DECISIONS.md](docs/DECISIONS.md): architecture decisions and trade-offs
+- [docs/RECEIVER_GUIDE.md](docs/RECEIVER_GUIDE.md): how to verify and dedupe HookRelay webhooks
 - [docs/LEARNING_LOG.md](docs/LEARNING_LOG.md): what was built in each milestone and why
 - [docs/BACKLOG.md](docs/BACKLOG.md): ideas deliberately left out
 - [BUILD_SPEC.md](BUILD_SPEC.md): the full specification

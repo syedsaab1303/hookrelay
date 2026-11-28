@@ -261,6 +261,114 @@ trade-offs, and when I would choose differently. Newest milestone at the bottom.
 
 ---
 
+## M2: Delivery core and signing
+
+### ADR-024: The delivery consumer: commit after the database, never before
+
+- **Context:** the worker reads pointer messages from `deliveries.v1` and must never lose one, even if
+  it crashes at any line.
+- **Choice:** auto-commit off. For each message, in order (BUILD_SPEC 5.2): parse (invalid: copied
+  to `deliveries.dlq.v1` with an `x-error` header, then committed, so one bad message cannot block a
+  partition); load the delivery from PostgreSQL; skip it if not found, delivered, dead or from an older
+  round; park it if the endpoint is paused; claim the lease; sign and POST; record the attempt and the
+  new status in one transaction; **then** commit the offset (offset + 1).
+- **Unexpected errors** (database down, a bug) are not committed. The handler waits 1 s and rethrows;
+  the Confluent client then seeks back to the same offset, so the message is redelivered, never skipped.
+- `partitionsConsumedConcurrently` = `CONSUMER_CONCURRENCY` (default 6): partitions in parallel, one
+  message at a time within a partition.
+- Secrets and the event are loaded **before** the claim: a configuration problem (no active secret,
+  wrong `SECRET_ENC_KEY`) fails the message without burning one of the customer's attempts.
+- **Trade-off:** a slow endpoint holds up the other messages of its partition (head-of-line
+  blocking) until its timeout. Retries leave the partition (M3), which bounds this.
+- **Differently when:** very high throughput: commit per batch (`eachBatch`) instead of per message.
+
+### ADR-025: Lease claim: one atomic UPDATE, attempt row in the same transaction
+
+- The claim is the single `UPDATE ... WHERE status IN ('pending','retrying') OR (status='in_flight'
+AND lease_expires_at < now()) RETURNING ...` from BUILD_SPEC 5.3, plus the `delivery_attempts`
+  insert in the same transaction (`UNIQUE (delivery_id, attempt_no)` is the second safety net).
+  One statement, not "SELECT then UPDATE": PostgreSQL locks the row,
+  and a second worker's UPDATE re-checks the WHERE after the first commits and matches nothing.
+- The lease uses the database clock (`now()`), so worker clocks do not matter.
+- **Lease 60 s, HTTP timeout at most lease minus 1 s:** the worker caps every call at
+  `min(endpoint.timeout_ms, LEASE_MS - 1000)`, so a healthy worker never loses its own lease mid-call.
+- **Finishing is guarded by ownership:** the delivery is updated only `WHERE status='in_flight' AND
+lease_owner = <this worker>`. If our lease expired and another worker took over, our late result is
+  still recorded on OUR attempt row but does not overwrite the new owner's state (`leaseLost`, tested).
+- A crashed worker's attempt stays `in_flight`; the reconciler (M3) marks it `lease_expired` and
+  counts it, which also stops a poison payload from crashing workers forever.
+
+### ADR-026: Standard Webhooks signing, and how the test vectors were made
+
+- Headers on every attempt: `webhook-id` = `msg_<event_id>` (stable across retries and replays: the
+  receiver's dedupe key), `webhook-timestamp` (Unix seconds, fresh per attempt), `webhook-signature`
+  (`v1,` + base64 HMAC-SHA256 over `id.timestamp.body`; the key is the base64-decoded part of
+  `whsec_...`; one entry per active secret, space-separated), plus `content-type`,
+  `user-agent: HookRelay/1.0`, `x-hookrelay-delivery-id` and `x-hookrelay-attempt`.
+- **Body:** `{"type", "timestamp" (event time, ISO 8601), "data" (the payload)}`, the shape the
+  Standard Webhooks spec recommends. It is serialised once per attempt; those exact bytes are signed
+  and sent. The stored `jsonb` does not keep the producer's key order (ADR-021); that is fine because
+  we sign what we send, and receivers verify the raw bytes they receive.
+- **Known-answer vectors:** BUILD_SPEC 5.5 suggests computing them with the official library in a
+  one-off script. Running a downloaded library was not allowed in the environment where M2 was built,
+  so the vectors were computed with a plain `node:crypto` HMAC in a one-off script outside the repo,
+  which first reproduced the reference vector published by the Standard Webhooks project
+  (`v1,g0hM9SsE+OTPJTGt/tmIKtSyZlE3uFJELVlNIOLJ1OE=`) exactly. That vector is also a test case, so
+  `sign()` is checked against an outside value, not only against our own computation.
+- `verify()` checks the timestamp first (5 minutes either way: replay protection), then compares every
+  `v1` entry in constant time (`timingSafeEqual` after a length check, so a garbage signature gives a
+  clean `invalid_signature`, not an exception).
+
+### ADR-027: Delivery HTTP client: undici 8, no redirects, everything bounded
+
+- `undici` 8.12.4 (needs Node 22.19+). One `Agent` per worker: connect timeout
+  `DELIVERY_CONNECT_TIMEOUT_MS` (5 s), plus one total timeout per attempt (`AbortSignal.timeout`, also
+  passed as the headers and body timeouts).
+- **No redirects:** undici follows them only with a redirect interceptor, which we never add. A 3xx is
+  a failed attempt (a redirect could point at an internal address; tested: the target is never hit).
+- At most `DELIVERY_MAX_RESPONSE_BYTES` (16 KB) of the body are read, then the stream is destroyed;
+  at most 2 KB without control characters is stored as `response_snippet` (`sanitizeSnippet` in core,
+  which the agent reuses in M6). Request payloads are never stored in attempts.
+- Outcomes: 2xx `success`; any other status `http_error`; connect, headers, body or total timeout
+  `timeout`; everything else `network_error` with the error code (`ECONNREFUSED`, `ENOTFOUND`, TLS
+  codes) as `error_class`. `Retry-After` is passed through for M3.
+- M4 plugs the SSRF guard into the agent as `connect.lookup` (validating the address actually used).
+
+### ADR-028: M2 failure path: `retrying` without a schedule yet
+
+- A failed attempt is recorded and the delivery moves to `retrying` with `last_status_code` and a
+  metadata-only `last_error` (`http_503`, `network_error: ECONNREFUSED`). M2 has no backoff:
+  `next_attempt_at` stays NULL and nothing re-enqueues it. M3 adds backoff with jitter, the Redis ZSET,
+  `dead` + DLQ, and the reconciler that picks such rows up.
+
+### ADR-029: Mock receiver: reference verifier, dedupe means "processed", in-memory test tool
+
+- `POST /hook/:name` keeps the body as a string (its own Fastify scope with a string parser), because
+  the signature covers the exact bytes. Order: verify (failure: 400 `invalid signature`; a hook with no
+  secret configured is not checked and records `no_secret`), dedupe, then the hook's mode.
+- **Dedupe:** a `webhook-id` counts as processed only once we answered 2xx. A retry after a failure is
+  processed normally; a copy of a processed id gets `200 {"duplicate": true}` and is flagged. This is
+  the behaviour `RECEIVER_GUIDE.md` asks of real receivers.
+- Modes per hook (BUILD_SPEC 8.3) through a control API and a plain-HTML control page. State is in
+  memory (last 200 requests, up to 10 000 remembered ids per hook). The control API has no auth: it is
+  a test tool and binds to 127.0.0.1.
+- `pnpm seed` gives each demo hook its signing secret through the control API when the receiver is
+  running (best effort), like a customer pasting the secret into their server's config.
+
+### ADR-030: End-to-end tests with real processes on their own database
+
+- `pnpm test:e2e` (package `e2e/`) starts the real api, mock-receiver and worker processes
+  (`node --import tsx`, no watcher, so a test can SIGKILL a worker exactly like a crash) against the
+  running compose stack. Each test file drops and recreates the database `hookrelay_e2e`, so an e2e
+  worker never picks up (and sends!) deliveries left in the dev or integration-test databases, whose
+  endpoints point at made-up URLs.
+- A fresh consumer group per test file reads `deliveries.v1` from the beginning; messages that belong
+  to other databases find no row and are skipped.
+- The crash test uses a 4 s lease and a 10 s session timeout, so it takes about 20 s, not minutes.
+- CI runs it in the integration job, after the integration tests.
+
+---
+
 ## Open questions for the owner
 
 - None blocking.
