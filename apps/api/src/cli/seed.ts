@@ -15,7 +15,9 @@ const seedConfigSchema = apiConfigSchema
 
 /**
  * `pnpm seed`: creates a fresh demo tenant with one API key per role and two endpoints that point
- * at the mock receiver, and prints the keys and signing secrets once.
+ * at the mock receiver, and prints the keys and signing secrets once. If the mock receiver is running,
+ * it also gives each hook its signing secret (like a customer pasting it into their server's config),
+ * so the receiver can verify signatures right away.
  * There are no user accounts (non-goal), so this is how the first keys come to exist.
  * Each run creates a new tenant, which is also handy for trying tenant isolation by hand.
  */
@@ -61,10 +63,14 @@ async function main(): Promise<void> {
         },
         security,
       );
+      const registered = await giveSecretToReceiver(base, demo.name, created.signing_secret);
       endpoints.push(
         `  ${demo.name.padEnd(6)} ${created.url}  [${created.event_types.join(', ')}]`,
         `         id ${created.id}`,
         `         signing secret ${created.signing_secret}`,
+        registered
+          ? '         (given to the mock receiver: it verifies signatures for this hook)'
+          : `         (mock receiver not reachable: paste the secret on its control page, ${base}/)`,
       );
     }
 
@@ -85,6 +91,21 @@ async function main(): Promise<void> {
     process.stdout.write(lines.join('\n'));
   } finally {
     await pool.end();
+  }
+}
+
+/** Best effort: tells the mock receiver (if it runs at `base`) the secret of hook `name`. */
+async function giveSecretToReceiver(base: string, name: string, secret: string): Promise<boolean> {
+  try {
+    const res = await fetch(`${base}/control/hooks/${name}`, {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ secret }),
+      signal: AbortSignal.timeout(1_000),
+    });
+    return res.ok;
+  } catch {
+    return false;
   }
 }
 
