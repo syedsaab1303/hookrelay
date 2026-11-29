@@ -87,3 +87,16 @@
 - A real bug surfaced: one delivery whose secret could not be decrypted was retried every second
   without committing, and blocked its whole Kafka partition. Now it is deferred (ADR-043).
 - Same origin everywhere (Vite proxy in dev, nginx in compose), so there is no CORS to configure.
+
+## M6: AI debugging agent
+
+- Tool calling: the model only asks "call tool X with these arguments"; our loop checks the call, runs
+  it with the caller's tenant, and sends the result back. Safety lives in that code, not in the prompt.
+- Limits always end a run: model turns, wall time (the provider call is aborted), tokens, two retries.
+  One running run per tenant is a database index, not a check in code.
+- Propose, never execute: write tools only store a proposal; a human approves it, and it runs with the
+  approver's role through the normal service functions (no confused deputy). Exactly once, idempotent.
+- Prompt injection: receiver text is wrapped, escaped and called data; proposals are limited to the
+  endpoint under investigation (a bug the evals found). Payloads never go to the model.
+- Evidence check: a diagnosis may only cite ids that a tool really returned in this run.
+- Evals: 17 seeded scenarios; scripted mode in CI tests the harness, live mode measures a model (to do).

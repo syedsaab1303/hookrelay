@@ -8,11 +8,12 @@ and replay, per-endpoint rate limits and circuit breakers. PostgreSQL is the sou
 Kafka carries the work, Redis schedules and throttles. An AI agent helps debug failing endpoints,
 but can only _propose_ changes that a human approves.
 
-> **Status:** **M0-M5** are done: auth, RBAC and tenant isolation; ingest with a transactional outbox;
+> **Status:** **M0-M6** are done (M6's live model eval is not recorded yet, see [docs/EVALS.md](docs/EVALS.md)): auth, RBAC and tenant isolation; ingest with a transactional outbox;
 > a Kafka worker with lease claims and Standard Webhooks signing; retries with jittered backoff on a
 > Redis sorted set, a dead-letter queue, replay and a self-healing reconciler; per-endpoint rate
-> limits, circuit breakers and an SSRF guard; a thin React dashboard. Next: the AI agent (M6). See
-> [the roadmap](#roadmap). Nothing below is claimed until its test passes.
+> limits, circuit breakers and an SSRF guard; a thin React dashboard; an AI debugging agent that
+> investigates with read-only tools and only proposes changes a human approves. Next: metrics, chaos
+> and load tests (M7). See [the roadmap](#roadmap). Nothing below is claimed until its test passes.
 
 ## Architecture (target)
 
@@ -74,6 +75,13 @@ curl -H "Authorization: Bearer hr_live_..." http://127.0.0.1:3000/v1/endpoints
 curl -X POST -H "Authorization: Bearer hr_live_..." -H "content-type: application/json"      -d '{"type":"order.created","payload":{"order_id":"ord_1"}}' http://127.0.0.1:3000/v1/events
 ```
 
+**AI debugging agent (optional).** Put `LLM_API_KEY` and `LLM_MODEL` in `.env` (see `.env.example`;
+using it costs money, so set a spend limit in the provider console). Then open an endpoint in the
+dashboard and click **Diagnose with AI**, or use the **AI agent** page. The agent reads metadata only
+(never payloads), may only propose pause / resume / replay / test for the endpoint you asked about, and
+an operator approves each proposal; it then runs with the approver's role. Without a key the agent
+endpoints answer 503 and the dashboard says so.
+
 **Port already in use?** Another local project may hold 5432, 6379, 9094 or 9090. Change the
 `*_HOST_PORT` variables in `.env` and the matching URL (for example `REDIS_HOST_PORT=6381` and
 `REDIS_URL=redis://127.0.0.1:6381`), then run `docker compose up -d --wait` again.
@@ -93,13 +101,15 @@ where another program can be listening (for example WSL's port relay), and conne
 | `pnpm test:integration`      | integration tests on their own `hookrelay_test` database |
 | `pnpm test:e2e`              | real api, worker and receiver processes, fresh database  |
 | `pnpm --filter web test`     | dashboard tests (Vitest + React Testing Library)         |
+| `pnpm eval`                  | agent evals with scripted policies (harness, guardrails) |
+| `pnpm eval:live`             | agent evals with the real model (costs money, manual)    |
 | `pnpm build`                 | compile every package to `dist/`                         |
 | `pnpm migrate` / `:down`     | apply all pending migrations / roll back the latest one  |
 | `pnpm migrate:create <name>` | new SQL migration file in `infra/migrations`             |
 | `pnpm init:env`              | create `.env`, or add variables missing from it          |
 | `pnpm seed`                  | new demo tenant with keys and endpoints                  |
 
-`eval`, `eval:live` and `loadtest` exist but exit with a message until their milestone is built.
+`loadtest` exists but exits with a message until M7.
 
 ## Repository layout
 
@@ -112,6 +122,7 @@ packages/
   core/           shared: config, logger, db, Redis/Kafka clients, signing, schemas
 web/              React dashboard (Vite); nginx image in web/Dockerfile
 e2e/              end-to-end tests that run the apps as real processes
+evals/            agent eval scenarios, harness and scorer
 infra/
   migrations/     plain SQL migrations
   kafka/          topic init script
@@ -133,14 +144,17 @@ Vitest instead of Jest because it is Vite's native runner (same config, same tra
 | M3        | Backoff with jitter on a Redis ZSET, DLQ, replay, reconciler        | done   |
 | M4        | Rate limiter, circuit breaker, SSRF guard, secret rotation          | done   |
 | M5        | React dashboard                                                     | done   |
-| M6        | AI debugging agent with approvals, limits, audit trail and evals    |        |
+| M6        | AI debugging agent with approvals, limits, audit trail and evals    | done*  |
 | M7        | Metrics, chaos scripts, load test, docs                             |        |
+
+- The live model eval (`pnpm eval:live`) still has to be run and recorded in docs/EVALS.md.
 
 ## Documentation
 
 - [docs/DECISIONS.md](docs/DECISIONS.md): architecture decisions and trade-offs
 - [docs/RECEIVER_GUIDE.md](docs/RECEIVER_GUIDE.md): how to verify and dedupe HookRelay webhooks
-- [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md): SSRF, tenant isolation, secrets, hostile receivers
+- [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md): SSRF, tenant isolation, secrets, hostile receivers, the agent
+- [docs/EVALS.md](docs/EVALS.md): the agent's eval scenarios and results
 - [docs/LEARNING_LOG.md](docs/LEARNING_LOG.md): what was built in each milestone and why
 - [docs/BACKLOG.md](docs/BACKLOG.md): ideas deliberately left out
 - [BUILD_SPEC.md](BUILD_SPEC.md): the full specification

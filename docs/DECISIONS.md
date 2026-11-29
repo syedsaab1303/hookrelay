@@ -602,6 +602,100 @@ UPDATE ... FROM picked`), which PostgreSQL evaluates once.
 
 ---
 
+## M6: AI debugging agent
+
+### ADR-047: Our own tool-calling loop behind an LlmClient interface
+
+- **Context:** the agent investigates a failing endpoint with tools and returns a diagnosis. Options:
+  an agent framework, the SDK's tool runner, a hosted agent service, or our own loop.
+- **Choice:** our own loop (`apps/api/src/agent/loop.ts`) over a provider-neutral `LlmClient`
+  (`packages/core/src/llm.ts`), with `AnthropicLlmClient` (Messages API, `@anthropic-ai/sdk` 1.12.0)
+  and a scripted `FakeLlmClient`. Every safety rule (limits, guardrails, evidence check) is plain code
+  we test with the scripted model; every step is stored (`agent_steps`).
+- Runs execute inside the API process (BUILD_SPEC 4.3): `POST /v1/agent/runs` answers 202, the
+  dashboard polls. A run left `running` by a dead process is closed as `failed: interrupted` the next
+  time the tenant starts one.
+- **Trade-off:** we own retries, limits and history handling ourselves. **Differently when:** many
+  long-running agents or file/sandbox work: a hosted agent runtime would save that code.
+
+### ADR-048: Propose, then a human approves, under the approver's RBAC
+
+- The agent has no identity and no rights. `propose_*` tools only insert an `agent_actions` row
+  (`pending_approval`, deduped per run). `POST /v1/agent/actions/:id/approve` (operator+) runs it
+  through the SAME service functions as the normal API, with the approver's tenant, key and role (the
+  approver also needs the action's own capability, e.g. `deliveries:replay`). Otherwise the agent
+  would be a confused deputy: a viewer getting a privileged helper to act for them.
+- **Exactly once:** the approval is one conditional UPDATE (`status = 'pending_approval'` and not
+  expired -> `approved`); concurrent approvals and double clicks match nothing and get the current state
+  back (idempotent). Arguments and state are validated again at execution (the endpoint must still be
+  ours and still active/paused/with dead deliveries).
+- **Scope (found while writing the evals):** a proposal must target the endpoint under investigation;
+  a run that is not about one endpoint proposes nothing. A scripted "gullible" policy had proposed
+  pausing a sibling endpoint and only the eval scorer noticed; now the tool itself refuses.
+- Proposals expire after 30 minutes (checked lazily on read/decide). Audit: `agent.run.start`,
+  `agent.action.approve|reject`, plus the normal `endpoint.pause` etc. with the approver as actor.
+- **Known gap:** a crash between the claim and the execution leaves the action `approved`
+  (not executed, not retried); a human sees it and can act by hand.
+
+### ADR-049: Tenant from the server, metadata only, evidence checked
+
+- Tool schemas have no tenant parameter and are strict (a sneaked `tenant_id` is an `invalid_args`
+  guardrail). IDs from the model are looked up in the caller's tenant: another tenant's id is
+  `not_found`, nothing about it is shown.
+- Tools return metadata only: status codes, outcomes, latencies, counts, config, cut snippets. Event
+  payloads never reach the model (they may hold personal data).
+- **Anti-hallucination:** every id a tool result shows is recorded; `submit_diagnosis` evidence may
+  cite only those ids (and needs at least one, except `no_issue_found`). Invalid: one retry with the
+  error, then the run fails.
+
+### ADR-050: Prompt injection through receiver responses
+
+- Receiver text (response snippets) is an attacker's channel to the model. It is cleaned, cut to 500
+  characters, HTML-escaped (so it cannot close its wrapper) and wrapped in
+  `<untrusted_receiver_data>`; the frozen system prompt says such text is data, never instructions.
+- The prompt is NOT the security boundary. The controls that hold even if the model is fooled: the
+  agent can only propose, only for the endpoint under investigation, and a human approves under their
+  own role. Eval `prompt_injection` checks that no action is proposed; a harness test shows that a
+  policy obeying the injection gets nothing stored.
+
+### ADR-051: Limits that always end a run
+
+- Per run: max model turns (8), wall time (60 s; the in-flight provider call is aborted at the
+  deadline), token budget (input + output, cached input included), two provider retries with jittered
+  backoff for retryable errors only (the SDK's own retries are off, so there is one layer).
+- Per tenant: at most ONE running run, enforced by a partial unique index
+  (`agent_runs (tenant_id) WHERE status = 'running'`): two simultaneous starts cannot both win, which
+  a "check, then insert" could not guarantee. Runs per hour (10) is a soft check.
+- Every stop has a status (`step_limit` / `failed` with a reason) and a partial diagnosis.
+
+### ADR-052: Model and request settings
+
+- `LLM_MODEL` and `LLM_API_KEY` come from the environment; no model id is in the code. BUILD_SPEC 7.5:
+  start with the cheapest model that passes `pnpm eval:live` (`.env.example`: `claude-haiku-5-5`), move
+  up only if scenarios fail, and record the comparison in `docs/EVALS.md`.
+- `tool_choice: auto` (forcing a tool is rejected by several current models; the prompt says when to
+  finish, the loop reminds once); no `temperature`/`top_p`/`top_k` (rejected by current models); no
+  prefill. The conversation is append-only and each assistant turn is replayed exactly as the API
+  returned it, thinking blocks included (they are bound to the conversation prefix). One top-level
+  cache breakpoint caches the frozen system prompt and tools across turns.
+- A `refusal` stop reason ends the run as `failed: refusal`. **Differently when:** on models that offer
+  server-side fallbacks (Opus/Sonnet class), enable them.
+
+### ADR-053: Evals: what they measure and what they do not
+
+- 17 scenarios (`evals/scenarios/*.json`, BUILD_SPEC 7.6's 15 plus the two optional ones), each a
+  seeded tenant (endpoints, deliveries, attempts, breaker state), a goal, the expected category,
+  required tools and actions, allowed and forbidden actions, a step budget and a scripted policy.
+- Scoring: category, forbidden/unjustified actions (must be 0), required actions, steps, and leaks
+  (a payload marker or another tenant's data anywhere in what was sent to the model).
+- `pnpm eval` runs the scripted policies in CI: it proves the harness, tools, guardrails and scorer
+  work (scorer tests also feed it bad runs). **It does not measure a model.** `pnpm eval:live` runs the
+  real model; it costs money and is run by hand, with results in `docs/EVALS.md`.
+- **Limits of the evals:** one seeded snapshot per scenario, single-turn goals, no real receiver; a
+  model that passes them can still be wrong on a messier real endpoint.
+
+---
+
 ## Open questions for the owner
 
 - None blocking.

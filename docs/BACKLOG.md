@@ -20,3 +20,9 @@ Ideas that are out of scope for now (BUILD_SPEC 1.1: new ideas go here, not into
 - Dashboard login through server sessions or OIDC (HttpOnly cookies) instead of a pasted API key.
 - Code-split the dashboard bundle per screen (414 KB today, fine for an internal tool).
 - Clean up rows that old test runs left in the dev database (`tenants.name LIKE 'test %'`).
+- Agent: a rule-based fallback diagnoser for demos without a key, labelled `diagnosed_by: "rules"`
+  (BUILD_SPEC 7.5 allows it; it must never be described as the AI agent).
+- Agent: cancel a running run (`cancelled` status exists, no endpoint yet).
+- Agent: server-side refusal fallbacks when LLM_MODEL is an Opus/Sonnet-class model (ADR-052).
+- Agent: retry an action left `approved` by a crash between claim and execution (ADR-048).
+- Agent metrics `hookrelay_agent_runs_total`, `hookrelay_llm_tokens_total` (M7, BUILD_SPEC 9).
