@@ -1,0 +1,102 @@
+# Alert rules: what I would page or open a ticket for, one rule per question an operator asks.
+# Thresholds are starting points for a small deployment, not tuned numbers. docs/METRICS.md explains
+# each one. Queue gauges are reported by every worker with the same value, so rules use max().
+groups:
+  - name: hookrelay
+    rules:
+      # Is anything not being scraped at all?
+      - alert: HookRelayTargetDown
+        expr: up{job=~"api|worker"} == 0
+        for: 2m
+        labels: { severity: page }
+        annotations:
+          summary: '{{ $labels.job }} metrics endpoint is down (process dead, or wrong port)'
+
+      # Are accepted events stuck before Kafka? (Kafka down, or no worker runs the outbox relay.)
+      - alert: HookRelayOutboxStuck
+        expr: max(hookrelay_outbox_oldest_age_seconds) > 60
+        for: 2m
+        labels: { severity: page }
+        annotations:
+          summary: 'Oldest unpublished outbox row is {{ $value | humanizeDuration }} old'
+
+      # Are due retries waiting? (Retry scheduler down, or it cannot keep up.)
+      - alert: HookRelayRetryLag
+        expr: max(hookrelay_retry_lag_seconds) > 60
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: 'Due retries are {{ $value | humanizeDuration }} late'
+
+      # Do deliveries take far longer than usual from event to receiver?
+      - alert: HookRelayDeliveryLatencyHigh
+        expr: histogram_quantile(0.95, sum by (le) (rate(hookrelay_delivery_e2e_seconds_bucket[15m]))) > 300
+        for: 15m
+        labels: { severity: ticket }
+        annotations:
+          summary: 'p95 event-to-delivered time is {{ $value | humanizeDuration }}'
+
+      # Are most attempts failing? One bad customer endpoint is normal; most of them at once points at
+      # us (network egress, DNS, a bad deploy).
+      - alert: HookRelayAttemptFailureRatioHigh
+        expr: |
+          sum(rate(hookrelay_delivery_attempts_total{outcome!="success"}[10m]))
+            / sum(rate(hookrelay_delivery_attempts_total[10m])) > 0.5
+        for: 15m
+        labels: { severity: ticket }
+        annotations:
+          summary: '{{ $value | humanizePercentage }} of delivery attempts fail'
+
+      # Are deliveries giving up? Each one needs a human (fix the endpoint, then replay).
+      - alert: HookRelayDeadLetters
+        expr: increase(hookrelay_deliveries_dead_total[1h]) > 0
+        labels: { severity: ticket }
+        annotations:
+          summary: '{{ $value }} deliveries went to the dead-letter queue in the last hour'
+
+      # Is Redis failing? Delivery goes on (fail open), but rate limits and breakers are off.
+      - alert: HookRelayRedisFailOpen
+        expr: sum(rate(hookrelay_redis_fail_open_total[5m])) > 0
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: 'Redis is failing: rate limiting and circuit breakers are not enforced'
+
+      # Is the ingest API failing (not rejecting bad input, failing)?
+      - alert: HookRelayIngestErrors
+        expr: sum(rate(hookrelay_ingest_requests_total{status=~"5.."}[5m])) > 0
+        for: 5m
+        labels: { severity: page }
+        annotations:
+          summary: 'POST /v1/events answers 5xx'
+
+      # Are many endpoints down at once? Usually the customers, but worth a look.
+      - alert: HookRelayManyBreakersOpen
+        expr: max(hookrelay_breakers_open) > 10
+        for: 10m
+        labels: { severity: ticket }
+        annotations:
+          summary: '{{ $value }} endpoints have an open circuit breaker'
+
+      # Can the worker not measure its queues? (NaN != NaN is the PromQL test for NaN.)
+      - alert: HookRelayQueueMetricsUnknown
+        expr: hookrelay_outbox_unpublished != hookrelay_outbox_unpublished
+        for: 5m
+        labels: { severity: ticket }
+        annotations:
+          summary: 'Worker {{ $labels.instance }} cannot read PostgreSQL or Redis for its queue gauges'
+
+      # Is a process too busy to run its timers on time?
+      - alert: HookRelayEventLoopLag
+        expr: max by (job) (nodejs_eventloop_lag_p99_seconds) > 0.5
+        for: 5m
+        labels: { severity: ticket }
+        annotations:
+          summary: '{{ $labels.job }} event loop p99 lag is {{ $value | humanizeDuration }}'
+
+      # Is the AI agent failing (provider errors, budgets)? Not urgent: it only advises.
+      - alert: HookRelayAgentRunsFailing
+        expr: increase(hookrelay_agent_runs_total{status=~"failed|step_limit"}[1h]) > 3
+        labels: { severity: ticket }
+        annotations:
+          summary: '{{ $value }} agent runs failed or hit a limit in the last hour'

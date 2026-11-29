@@ -1,11 +1,24 @@
-# Prometheus scrape config.
-# M0: Prometheus scrapes only itself. M7 adds the api and worker /metrics endpoints
-# (served on METRICS_PORT, see BUILD_SPEC section 9).
+# Prometheus scrape config (BUILD_SPEC section 9).
+# api and worker run on your machine (`pnpm dev`) and serve GET /metrics on their own ports;
+# Prometheus runs in Docker and reaches them through host.docker.internal (see docker-compose.yml).
+# UI: http://127.0.0.1:9090 (Status -> Targets, Alerts). There is no Alertmanager in dev: alerts
+# show as pending/firing in the UI only.
 global:
   scrape_interval: 15s
   evaluation_interval: 15s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
 
 scrape_configs:
   - job_name: prometheus
     static_configs:
       - targets: ['localhost:9090']
+
+  - job_name: api
+    static_configs:
+      - targets: ['host.docker.internal:9464'] # API_METRICS_PORT
+
+  - job_name: worker
+    static_configs:
+      - targets: ['host.docker.internal:9465'] # WORKER_METRICS_PORT

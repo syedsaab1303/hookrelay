@@ -102,6 +102,7 @@ services:
       - '${PROMETHEUS_HOST_PORT:-9090}:9090'
     volumes:
       - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
     extra_hosts:
       # Lets Prometheus scrape api/worker while they run on your machine with `pnpm dev`.
       - 'host.docker.internal:host-gateway'
