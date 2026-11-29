@@ -9,6 +9,7 @@ const NAV: { to: string; label: string; needs?: Capability }[] = [
   { to: '/events', label: 'Events' },
   { to: '/deliveries', label: 'Deliveries' },
   { to: '/dead-letters', label: 'Dead letters' },
+  { to: '/agent', label: 'AI agent', needs: 'agent:run' },
   { to: '/settings', label: 'Settings', needs: 'admin:manage' },
 ];
 

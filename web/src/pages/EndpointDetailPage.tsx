@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type ReactNode } from 'react';
-import { Link, useParams } from 'react-router';
+import { Link, useNavigate, useParams } from 'react-router';
 import { apiFetch, qs } from '../api/client';
 import type { Delivery, EndpointHealth, EndpointWithBreaker, Page } from '../api/types';
 import { useCan } from '../auth';
@@ -29,6 +29,7 @@ export function EndpointDetailPage() {
   const { id = '' } = useParams();
   const can = useCan();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [editing, setEditing] = useState(false);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [reason, setReason] = useState('');
@@ -128,6 +129,12 @@ export function EndpointDetailPage() {
     },
   });
 
+  const diagnose = useMutation({
+    mutationFn: () =>
+      apiFetch<{ run_id: string }>('/v1/agent/runs', { method: 'POST', body: { endpoint_id: id } }),
+    onSuccess: ({ run_id }) => void navigate(`/agent/runs/${run_id}`),
+  });
+
   if (endpoint.isPending) return <Loading />;
   if (endpoint.isError)
     return <ErrorState error={endpoint.error} onRetry={() => void endpoint.refetch()} />;
@@ -179,6 +186,11 @@ export function EndpointDetailPage() {
             {can('deliveries:replay') && (
               <Button onClick={() => setDialog('replay')}>Replay dead…</Button>
             )}
+            {can('agent:run') && (
+              <Button onClick={() => diagnose.mutate()} disabled={diagnose.isPending}>
+                {diagnose.isPending ? 'Starting…' : 'Diagnose with AI'}
+              </Button>
+            )}
             {can('secrets:rotate') && (
               <Button onClick={() => setDialog('rotate')}>Rotate secret…</Button>
             )}
@@ -192,6 +204,7 @@ export function EndpointDetailPage() {
         </p>
       )}
       {!dialog && <InlineError error={action.error} />}
+      <InlineError error={diagnose.error} />
       {newSecret && (
         <div className="mb-5">
           <SecretOnce

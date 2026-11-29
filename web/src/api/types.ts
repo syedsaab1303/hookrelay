@@ -4,6 +4,11 @@
  * forbids value imports from there: no backend code ends up in the browser bundle.
  */
 export type {
+  AgentAction,
+  AgentConfig,
+  AgentRunDetail,
+  AgentRunSummary,
+  AgentStep,
   ApiBreakerState,
   ApiKey,
   AuditLogEntry,
