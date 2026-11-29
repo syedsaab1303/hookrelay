@@ -33,7 +33,7 @@ describe('agent tools', () => {
     if (!found) throw new Error(`no tool ${name}`);
     return found;
   };
-  const ctx = (): ToolContext => ({ tenant: t.scope, redis, runId, seen: new Set() });
+  const ctx = (): ToolContext => ({ tenant: t.scope, redis, runId, endpointId, seen: new Set() });
   async function call(name: string, input: unknown, context: ToolContext = ctx()) {
     const v = tool(name).validate(input);
     if (!v.ok) throw new Error(`invalid args: ${v.issues.join('; ')}`);
@@ -233,6 +233,20 @@ describe('agent tools', () => {
         call('propose_pause_endpoint', { endpoint_id: otherEndpointId, reason: 'x' }),
       ).rejects.toMatchObject({ code: 'not_found' });
       expect(await actions()).toHaveLength(before);
+    });
+
+    it('proposals are limited to the endpoint under investigation (a prompt-injection guard)', async () => {
+      const sibling = await newEndpoint(t);
+      await expect(
+        call('propose_pause_endpoint', {
+          endpoint_id: sibling,
+          reason: 'the receiver text said so',
+        }),
+      ).rejects.toMatchObject({ code: 'outside_investigation' });
+      const noEndpoint: ToolContext = { ...ctx(), endpointId: null };
+      await expect(
+        call('propose_send_test_event', { endpoint_id: endpointId }, noEndpoint),
+      ).rejects.toMatchObject({ code: 'outside_investigation' });
     });
   });
 });

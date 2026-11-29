@@ -101,9 +101,11 @@ export class AgentService {
       details: { endpoint_id: endpointId },
     });
 
-    const task = this.execute(llm, scope, runId, goalMessage(goal, endpointId)).finally(() => {
-      this.active.delete(task);
-    });
+    const task = this.execute(llm, scope, runId, endpointId, goalMessage(goal, endpointId)).finally(
+      () => {
+        this.active.delete(task);
+      },
+    );
     this.active.add(task);
     return { run_id: runId, status: 'running' };
   }
@@ -117,6 +119,7 @@ export class AgentService {
     llm: LlmClient,
     scope: TenantScope,
     runId: string,
+    endpointId: string | null,
     goal: string,
   ): Promise<void> {
     try {
@@ -125,7 +128,7 @@ export class AgentService {
           llm,
           tools: this.options.tools ?? AGENT_TOOLS,
           // The tenant comes from the caller's API key, never from the model.
-          ctx: { tenant: scope, redis: this.deps.redis, runId, seen: new Set() },
+          ctx: { tenant: scope, redis: this.deps.redis, runId, endpointId, seen: new Set() },
           recorder: stepRecorder(scope, runId),
           limits: this.options.limits,
           systemPrompt: this.options.systemPrompt ?? AGENT_SYSTEM_PROMPT,

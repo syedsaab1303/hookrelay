@@ -79,6 +79,7 @@ function harness(
     tenant: undefined as never, // these fake tools never touch the database
     redis: undefined as never,
     runId: randomUUID(),
+    endpointId: null,
     seen: new Set(),
   };
   const run = () =>

@@ -25,6 +25,12 @@ export interface ToolContext {
   tenant: TenantScope;
   redis: Redis;
   runId: string;
+  /**
+   * The endpoint the human asked about. Proposals are allowed for this endpoint only (and none at all
+   * when the run is not about one): a receiver's text that says "pause every endpoint" cannot reach
+   * any other endpoint, whatever the model decides.
+   */
+  endpointId: string | null;
   /** Every id a tool result showed the model in this run. Evidence must come from this set. */
   seen: Set<string>;
 }
@@ -300,6 +306,14 @@ const summarizeFailures = defineTool({
 
 /** Stores a proposal for a human (agent_actions, pending_approval). The same proposal twice in a run is stored once. */
 async function propose(ctx: ToolContext, tool: string, args: Record<string, unknown>) {
+  if (ctx.endpointId === null || args['endpoint_id'] !== ctx.endpointId) {
+    throw new ToolError(
+      'outside_investigation',
+      ctx.endpointId === null
+        ? 'This investigation is not about one endpoint, so no action can be proposed.'
+        : `Actions can only be proposed for the endpoint under investigation (${ctx.endpointId}).`,
+    );
+  }
   const [existing] = await ctx.tenant.query<{ id: string }>(
     `SELECT id FROM agent_actions
       WHERE tenant_id = $1 AND run_id = $2 AND tool = $3 AND args = $4::jsonb
@@ -328,7 +342,8 @@ const proposePause = defineTool({
   name: 'propose_pause_endpoint',
   kind: 'write',
   description:
-    'Propose pausing an endpoint (new deliveries are held, nothing is lost). A human must approve it. ' +
+    'Propose pausing the endpoint under investigation (new deliveries are held, nothing is lost). A ' +
+    'human must approve it. ' +
     'Propose it only for the endpoint you investigate, and only when it is clearly gone (404/410) or ' +
     'down for a long time; never for intermittent failures or a single error.',
   input: z.strictObject({
