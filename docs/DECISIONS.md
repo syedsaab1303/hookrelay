@@ -731,6 +731,42 @@ UPDATE ... FROM picked`), which PostgreSQL evaluates once.
 
 ---
 
+## M7: Hardening, observability, docs
+
+### ADR-055: Prometheus metrics
+
+- **Context:** BUILD_SPEC 9 lists the metrics and says: separate port, no `tenant_id`/`endpoint_id`
+  labels. Dev runs api and worker on the same machine from one `.env`; Prometheus runs in Docker.
+- **Choices:**
+  1. `prom-client` 15.1.3 with our **own registry** per process (not the global default), so tests
+     never share counters. All definitions in one file (`packages/core/src/metrics.ts`); a unit test
+     checks every name and that every label is one of `status, outcome, reason, component,
+direction`.
+  2. **Two port variables, `API_METRICS_PORT` (9464) and `WORKER_METRICS_PORT` (9465)**, instead of
+     the spec's single `METRICS_PORT`: with one shared `.env`, one name would put both processes on
+     the same port. `0` = any free port (e2e starts several workers). A tiny `node:http` server, not
+     a route of the public Fastify app.
+  3. **The delivery code knows nothing about Prometheus.** `processDeliveryMessage` already returns a
+     result and reports fail-open through a callback; the reconciler got an `onReport` callback. The
+     worker's composition root counts them (`observeProcessResult`, `observeReconcile`).
+  4. **Queue gauges are measured at scrape time** (retry ZSET, outbox, open breakers), one shared
+     sample per scrape, PostgreSQL and Redis read separately. Unreadable = `NaN`, never a reassuring 0. Every worker reports the same value; queries use `max()`.
+  5. **End-to-end time comes from PostgreSQL**: `delivered_at - events.created_at` is returned by the
+     same UPDATE that marks the delivery delivered, so the worker's clock (skewed by ~0.6 s against
+     the Docker VM, bug #14) never enters, and it is the formula PERF.md will use.
+  6. **Known label values start at 0.** Found on the dev stack: 20 successes before the first scrape
+     made the `success` series appear at 20, `rate()` missed them, and the failure-ratio alert went
+     pending at an apparent 100%. Creating every known value at 0 at startup fixes it.
+  7. **Open breakers** = endpoint ids from PostgreSQL + one pipelined `HMGET` each. Fine for
+     thousands of endpoints.
+  8. **Alert rules in `infra/prometheus/alerts.yml`**, checked by `promtool` and loaded by Prometheus;
+     no Alertmanager in dev (docs/METRICS.md lists each alert and why).
+- **Trade-offs:** scrape-time gauges cost a few queries per scrape per worker; `awaiting_approval` is
+  counted when the loop ends, not when a human later approves.
+- **Differently when:** many more endpoints → the breaker scripts keep a Redis set of open breakers
+  (one `SCARD`); several Prometheus servers or many workers → let one leader report the queue gauges,
+  or move them to a small exporter; OpenTelemetry when the company already runs it.
+
 ## Open questions for the owner
 
 - None blocking.

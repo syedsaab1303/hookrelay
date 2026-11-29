@@ -12,8 +12,9 @@ but can only _propose_ changes that a human approves.
 > a Kafka worker with lease claims and Standard Webhooks signing; retries with jittered backoff on a
 > Redis sorted set, a dead-letter queue, replay and a self-healing reconciler; per-endpoint rate
 > limits, circuit breakers and an SSRF guard; a thin React dashboard; an AI debugging agent that
-> investigates with read-only tools and only proposes changes a human approves. Next: metrics, chaos
-> and load tests (M7). See [the roadmap](#roadmap). Nothing below is claimed until its test passes.
+> investigates with read-only tools and only proposes changes a human approves; Prometheus metrics with
+> alert rules. Next: chaos and load tests (M7). See [the roadmap](#roadmap). Nothing below is claimed
+> until its test passes.
 
 ## Architecture (target)
 
@@ -74,6 +75,11 @@ curl -H "Authorization: Bearer hr_live_..." http://127.0.0.1:3000/v1/endpoints
 # send an event (ingest/operator/admin key); watch it arrive on the receiver's control page
 curl -X POST -H "Authorization: Bearer hr_live_..." -H "content-type: application/json"      -d '{"type":"order.created","payload":{"order_id":"ord_1"}}' http://127.0.0.1:3000/v1/events
 ```
+
+**Metrics.** The api and the worker serve Prometheus metrics on their own ports
+(http://127.0.0.1:9464/metrics and http://127.0.0.1:9465/metrics). The compose Prometheus scrapes
+them: http://127.0.0.1:9090, Status → Targets shows `api` and `worker`, Alerts shows the rules.
+What each metric means and what it alerts on: [docs/METRICS.md](docs/METRICS.md).
 
 **AI debugging agent (optional).** Put `LLM_API_KEY` and `LLM_MODEL` in `.env` (see `.env.example`;
 using it costs money, so set a spend limit in the provider console). Then open an endpoint in the
@@ -136,16 +142,16 @@ Vitest instead of Jest because it is Vite's native runner (same config, same tra
 
 ## Roadmap
 
-| Milestone | Scope                                                               | Status |
-| --------- | ------------------------------------------------------------------- | ------ |
-| M0        | Monorepo, tooling, compose stack, schema, health checks, CI         | done   |
-| M1        | API keys + RBAC, tenant scoping, endpoints CRUD, ingest, outbox     | done   |
-| M2        | Kafka worker, lease claim, Standard Webhooks signing, mock receiver | done   |
-| M3        | Backoff with jitter on a Redis ZSET, DLQ, replay, reconciler        | done   |
-| M4        | Rate limiter, circuit breaker, SSRF guard, secret rotation          | done   |
-| M5        | React dashboard                                                     | done   |
-| M6        | AI debugging agent with approvals, limits, audit trail and evals    | done   |
-| M7        | Metrics, chaos scripts, load test, docs                             |        |
+| Milestone | Scope                                                               | Status       |
+| --------- | ------------------------------------------------------------------- | ------------ |
+| M0        | Monorepo, tooling, compose stack, schema, health checks, CI         | done         |
+| M1        | API keys + RBAC, tenant scoping, endpoints CRUD, ingest, outbox     | done         |
+| M2        | Kafka worker, lease claim, Standard Webhooks signing, mock receiver | done         |
+| M3        | Backoff with jitter on a Redis ZSET, DLQ, replay, reconciler        | done         |
+| M4        | Rate limiter, circuit breaker, SSRF guard, secret rotation          | done         |
+| M5        | React dashboard                                                     | done         |
+| M6        | AI debugging agent with approvals, limits, audit trail and evals    | done         |
+| M7        | Metrics, chaos scripts, load test, docs                             | metrics done |
 
 - Live model eval on `claude-haiku-5-5` (2026-11-30): 16/17 scenarios, 0 forbidden actions, 0 leaks.
   The one failure and its cause are written up in [docs/EVALS.md](docs/EVALS.md).
@@ -156,6 +162,7 @@ Vitest instead of Jest because it is Vite's native runner (same config, same tra
 - [docs/RECEIVER_GUIDE.md](docs/RECEIVER_GUIDE.md): how to verify and dedupe HookRelay webhooks
 - [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md): SSRF, tenant isolation, secrets, hostile receivers, the agent
 - [docs/EVALS.md](docs/EVALS.md): the agent's eval scenarios and results
+- [docs/METRICS.md](docs/METRICS.md): Prometheus metrics, what each means, and the alert on it
 - [docs/LEARNING_LOG.md](docs/LEARNING_LOG.md): what was built in each milestone and why
 - [docs/BACKLOG.md](docs/BACKLOG.md): ideas deliberately left out
 - [BUILD_SPEC.md](BUILD_SPEC.md): the full specification
