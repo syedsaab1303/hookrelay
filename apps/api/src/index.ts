@@ -6,6 +6,7 @@ import {
   loadConfig,
   type Logger,
 } from '@hookrelay/core';
+import { AnthropicLlmClient } from './agent/anthropic-client';
 import { buildApp } from './app';
 import { apiConfigSchema } from './config';
 import { kafkaCheck, postgresCheck, redisCheck } from './readiness';
@@ -17,6 +18,17 @@ import { kafkaCheck, postgresCheck, redisCheck } from './readiness';
 async function main(): Promise<void> {
   const config = loadConfig(apiConfigSchema);
   const logger = createLogger({ service: 'api', level: config.LOG_LEVEL });
+  if (config.LLM_API_KEY && !config.LLM_MODEL) {
+    throw new Error('LLM_MODEL is required when LLM_API_KEY is set (BUILD_SPEC 7.5: start small).');
+  }
+  const llm = config.LLM_API_KEY
+    ? new AnthropicLlmClient({
+        apiKey: config.LLM_API_KEY,
+        model: config.LLM_MODEL,
+        effort: config.LLM_EFFORT,
+      })
+    : null;
+  logger.info({ llm_configured: llm !== null, llm_model: llm?.model ?? null }, 'AI agent');
 
   const pool = createPool(config.DATABASE_URL, {
     applicationName: 'hookrelay-api',
@@ -41,6 +53,17 @@ async function main(): Promise<void> {
       devAllowHosts: config.SSRF_DEV_ALLOW_HOSTS,
     },
     readinessTimeoutMs: config.READINESS_TIMEOUT_MS,
+    agent: {
+      llm,
+      limits: {
+        maxSteps: config.AGENT_MAX_STEPS,
+        wallTimeMs: config.AGENT_WALL_TIME_MS,
+        tokenBudget: config.AGENT_TOKEN_BUDGET,
+        maxProviderRetries: 2,
+        maxTokensPerTurn: config.AGENT_MAX_TOKENS_PER_TURN,
+      },
+      runsPerHour: config.AGENT_RUNS_PER_HOUR,
+    },
     readinessChecks: [
       postgresCheck(pool),
       redisCheck(redis),

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ErrorBody, Pool, Redis } from '@hookrelay/core';
+import type { ErrorBody, Logger, Pool, Redis } from '@hookrelay/core';
 import {
   fastify,
   LogController,
@@ -7,9 +7,11 @@ import {
   type FastifyError,
   type FastifyInstance,
 } from 'fastify';
+import { AgentService, type AgentServiceOptions } from './agent/runner';
 import { installAuth } from './auth';
 import { HttpError } from './errors';
 import type { ReadinessCheck } from './readiness';
+import { registerAgentRoutes } from './routes/agent';
 import { registerApiKeyRoutes } from './routes/api-keys';
 import { registerDashboardRoutes } from './routes/dashboard';
 import { registerDeliveryRoutes } from './routes/deliveries';
@@ -31,7 +33,22 @@ export interface AppDeps {
   redis: Redis;
   readinessChecks: readonly ReadinessCheck[];
   readinessTimeoutMs: number;
+  /** AI debugging agent. Default: no LLM configured (agent endpoints answer 503). */
+  agent?: AgentServiceOptions;
 }
+
+/** BUILD_SPEC 7.1 defaults; the API process reads them from AGENT_* env variables. */
+export const DEFAULT_AGENT_OPTIONS: AgentServiceOptions = {
+  llm: null,
+  limits: {
+    maxSteps: 8,
+    wallTimeMs: 60_000,
+    tokenBudget: 150_000,
+    maxProviderRetries: 2,
+    maxTokensPerTurn: 8_192,
+  },
+  runsPerHour: 10,
+};
 
 /** Accept a caller's x-request-id only if it is short and plain, so it is safe to log and echo. */
 const SAFE_REQUEST_ID = /^[A-Za-z0-9._-]{1,64}$/;
@@ -89,6 +106,14 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   registerEventRoutes(app);
   registerDeliveryRoutes(app);
   registerDashboardRoutes(app, deps.redis);
+
+  const agent = new AgentService(
+    { pool: deps.pool, redis: deps.redis, logger: deps.logger as Logger },
+    deps.agent ?? DEFAULT_AGENT_OPTIONS,
+  );
+  registerAgentRoutes(app, agent);
+  // Background agent runs finish before the pool closes.
+  app.addHook('onClose', async () => agent.idle());
 
   return app;
 }

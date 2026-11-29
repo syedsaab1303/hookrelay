@@ -91,6 +91,7 @@ export function integrationRedis(): Redis {
 export function buildIntegrationApp(
   pool: Pool,
   redis: Redis = integrationRedis(),
+  extra: Partial<AppDeps> = {},
 ): FastifyInstance {
   const app = buildApp({
     logger: silentLogger(),
@@ -103,6 +104,7 @@ export function buildIntegrationApp(
     },
     readinessChecks: [],
     readinessTimeoutMs: 2_000,
+    ...extra,
   });
   app.addHook('onClose', async () => {
     await redis.quit().catch(() => {});

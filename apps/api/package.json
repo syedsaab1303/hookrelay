@@ -14,6 +14,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "1.12.0",
     "@hookrelay/core": "workspace:*",
     "fastify": "5.12.8",
     "zod": "4.6.7"
