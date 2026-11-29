@@ -1,0 +1,16 @@
+{
+  "name": "@hookrelay/evals",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Agent eval suite: scenarios seeded into PostgreSQL and Redis, run with a scripted or a real model.",
+  "license": "MIT",
+  "type": "commonjs",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@hookrelay/api": "workspace:*",
+    "@hookrelay/core": "workspace:*",
+    "zod": "4.6.7"
+  }
+}

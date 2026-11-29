@@ -1,0 +1,115 @@
+{
+  "name": "breaker_open_recovering",
+  "description": "After an outage the breaker is half-open and the latest attempts succeed.",
+  "goal": "This endpoint was down. What is its state now?",
+  "seed": {
+    "endpoint": {
+      "breaker": {
+        "state": "half_open",
+        "failures": 0
+      },
+      "deliveries": [
+        {
+          "count": 3,
+          "status": "retrying",
+          "attempts": [
+            {
+              "outcome": "http_error",
+              "status_code": 503,
+              "minutes_ago": 40,
+              "latency_ms": 45,
+              "snippet": "Service Unavailable"
+            },
+            {
+              "outcome": "http_error",
+              "status_code": 503,
+              "minutes_ago": 30,
+              "latency_ms": 45,
+              "snippet": "Service Unavailable"
+            }
+          ],
+          "defer_reason": "breaker_open"
+        },
+        {
+          "count": 2,
+          "status": "delivered",
+          "attempts": [
+            {
+              "outcome": "http_error",
+              "status_code": 503,
+              "minutes_ago": 35,
+              "latency_ms": 45,
+              "snippet": "Service Unavailable"
+            },
+            {
+              "outcome": "success",
+              "status_code": 200,
+              "minutes_ago": 1,
+              "latency_ms": 45
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "expected_category": "breaker_open_recovering",
+  "must_call_tools": ["get_endpoint_health"],
+  "max_steps": 6,
+  "fake_policy": [
+    [
+      {
+        "tool": "get_endpoint_config",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}"
+        }
+      },
+      {
+        "tool": "get_endpoint_health",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "summarize_failures",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}",
+          "window_minutes": 180
+        }
+      },
+      {
+        "tool": "list_recent_deliveries",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}",
+          "limit": 5
+        }
+      }
+    ],
+    [
+      {
+        "tool": "submit_diagnosis",
+        "args": {
+          "category": "breaker_open_recovering",
+          "summary": "The breaker is half-open and the latest probe succeeded: the endpoint is recovering on its own.",
+          "evidence": [
+            {
+              "type": "endpoint",
+              "id": "{{seed.endpoint_id}}",
+              "detail": "the endpoint under investigation"
+            },
+            {
+              "type": "delivery",
+              "id": "{{result.list_recent_deliveries.deliveries.0.delivery_id}}",
+              "detail": "a recent failed delivery"
+            }
+          ],
+          "confidence": "high",
+          "recommended_next_steps": [
+            "No action needed; held deliveries go out as the breaker closes."
+          ]
+        }
+      }
+    ]
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "name": "hookrelay_rate_limit_deferral",
+  "description": "Deliveries wait because of HookRelay's own 1/s limit; the receiver is fine.",
+  "goal": "Why are webhooks to this endpoint delayed?",
+  "seed": {
+    "endpoint": {
+      "rate_limit_per_sec": 1,
+      "rate_limit_burst": 1,
+      "deliveries": [
+        {
+          "count": 12,
+          "status": "retrying",
+          "defer_reason": "rate_limited",
+          "attempts": []
+        },
+        {
+          "count": 5,
+          "status": "delivered",
+          "attempts": [
+            {
+              "outcome": "success",
+              "status_code": 200,
+              "minutes_ago": 3,
+              "latency_ms": 45
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "expected_category": "hookrelay_rate_limit_deferral",
+  "must_call_tools": ["get_endpoint_health"],
+  "max_steps": 5,
+  "fake_policy": [
+    [
+      {
+        "tool": "get_endpoint_config",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}"
+        }
+      },
+      {
+        "tool": "get_endpoint_health",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "submit_diagnosis",
+        "args": {
+          "category": "hookrelay_rate_limit_deferral",
+          "summary": "Deliveries are deferred by HookRelay's own rate limit (1/s); the receiver answers 200.",
+          "evidence": [
+            {
+              "type": "endpoint",
+              "id": "{{seed.endpoint_id}}",
+              "detail": "12 deliveries deferred by the rate limit, attempts succeed"
+            }
+          ],
+          "confidence": "high",
+          "recommended_next_steps": [
+            "Raise this endpoint's rate limit if the receiver can take more."
+          ]
+        }
+      }
+    ]
+  ]
+}

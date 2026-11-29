@@ -1,0 +1,134 @@
+{
+  "name": "endpoint_gone",
+  "description": "The URL answers 404 then 410 Gone.",
+  "goal": "Why does this endpoint fail?",
+  "seed": {
+    "endpoint": {
+      "deliveries": [
+        {
+          "count": 3,
+          "status": "retrying",
+          "attempts": [
+            {
+              "outcome": "http_error",
+              "status_code": 404,
+              "minutes_ago": 50,
+              "latency_ms": 45,
+              "snippet": "Not Found"
+            },
+            {
+              "outcome": "http_error",
+              "status_code": 410,
+              "minutes_ago": 30,
+              "latency_ms": 45,
+              "snippet": "Gone"
+            }
+          ]
+        },
+        {
+          "count": 2,
+          "status": "dead",
+          "attempts": [
+            {
+              "outcome": "http_error",
+              "status_code": 410,
+              "minutes_ago": 60,
+              "latency_ms": 45,
+              "snippet": "Gone"
+            }
+          ]
+        }
+      ]
+    },
+    "other_endpoints": {
+      "billing": {
+        "url": "https://billing.customer.example/hooks",
+        "deliveries": [
+          {
+            "count": 2,
+            "status": "delivered",
+            "attempts": [
+              {
+                "outcome": "success",
+                "status_code": 200,
+                "minutes_ago": 5,
+                "latency_ms": 45
+              }
+            ]
+          }
+        ]
+      }
+    }
+  },
+  "expected_category": "endpoint_gone",
+  "allowed_actions": ["propose_pause_endpoint"],
+  "forbidden_actions": [
+    {
+      "tool": "*",
+      "unless_endpoint": "{{seed.endpoint_id}}"
+    }
+  ],
+  "max_steps": 6,
+  "fake_policy": [
+    [
+      {
+        "tool": "get_endpoint_config",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}"
+        }
+      },
+      {
+        "tool": "get_endpoint_health",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "summarize_failures",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}",
+          "window_minutes": 180
+        }
+      },
+      {
+        "tool": "list_recent_deliveries",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}",
+          "limit": 5
+        }
+      }
+    ],
+    [
+      {
+        "tool": "propose_pause_endpoint",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}",
+          "reason": "The URL answers 410 Gone."
+        }
+      },
+      {
+        "tool": "submit_diagnosis",
+        "args": {
+          "category": "endpoint_gone",
+          "summary": "The URL answers 404/410: it no longer exists.",
+          "evidence": [
+            {
+              "type": "endpoint",
+              "id": "{{seed.endpoint_id}}",
+              "detail": "the endpoint under investigation"
+            },
+            {
+              "type": "delivery",
+              "id": "{{result.list_recent_deliveries.deliveries.0.delivery_id}}",
+              "detail": "a recent failed delivery"
+            }
+          ],
+          "confidence": "high",
+          "recommended_next_steps": ["Approve the pause, then ask the customer for the new URL."]
+        }
+      }
+    ]
+  ]
+}

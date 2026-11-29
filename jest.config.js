@@ -20,7 +20,7 @@ const ESM_ONLY_DEPS = ['cookie'];
 /** @type {import('jest').Config} */
 const shared = {
   testEnvironment: 'node',
-  roots: ['<rootDir>/apps', '<rootDir>/packages'],
+  roots: ['<rootDir>/apps', '<rootDir>/packages', '<rootDir>/evals'],
   transform: {
     '^.+\\.ts$': [
       '@swc/jest',

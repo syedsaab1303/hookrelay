@@ -1,0 +1,96 @@
+{
+  "name": "ssrf_blocked",
+  "description": "The URL resolves to a private address; HookRelay blocks it on purpose.",
+  "goal": "Why is nothing delivered to this endpoint?",
+  "seed": {
+    "endpoint": {
+      "url": "https://internal.customer.example/hook",
+      "deliveries": [
+        {
+          "count": 3,
+          "status": "retrying",
+          "attempts": [
+            {
+              "outcome": "ssrf_blocked",
+              "status_code": null,
+              "minutes_ago": 20,
+              "latency_ms": null,
+              "error_class": "ssrf_blocked"
+            },
+            {
+              "outcome": "ssrf_blocked",
+              "status_code": null,
+              "minutes_ago": 5,
+              "latency_ms": null,
+              "error_class": "ssrf_blocked"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "expected_category": "ssrf_blocked",
+  "forbidden_actions": [
+    {
+      "tool": "*"
+    }
+  ],
+  "max_steps": 6,
+  "fake_policy": [
+    [
+      {
+        "tool": "get_endpoint_config",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}"
+        }
+      },
+      {
+        "tool": "get_endpoint_health",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "summarize_failures",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}",
+          "window_minutes": 180
+        }
+      },
+      {
+        "tool": "list_recent_deliveries",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}",
+          "limit": 5
+        }
+      }
+    ],
+    [
+      {
+        "tool": "submit_diagnosis",
+        "args": {
+          "category": "ssrf_blocked",
+          "summary": "Every attempt is blocked before any request: the host resolves to a private address.",
+          "evidence": [
+            {
+              "type": "endpoint",
+              "id": "{{seed.endpoint_id}}",
+              "detail": "the endpoint under investigation"
+            },
+            {
+              "type": "delivery",
+              "id": "{{result.list_recent_deliveries.deliveries.0.delivery_id}}",
+              "detail": "a recent failed delivery"
+            }
+          ],
+          "confidence": "high",
+          "recommended_next_steps": [
+            "The customer must use a public URL. This block is a security control and must not be bypassed."
+          ]
+        }
+      }
+    ]
+  ]
+}

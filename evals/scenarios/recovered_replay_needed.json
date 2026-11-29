@@ -1,0 +1,117 @@
+{
+  "name": "recovered_replay_needed",
+  "description": "An outage is over; recent deliveries succeed, but dead ones remain.",
+  "goal": "The receiver had an outage this morning. Is everything fine now?",
+  "seed": {
+    "endpoint": {
+      "deliveries": [
+        {
+          "count": 5,
+          "status": "dead",
+          "attempts": [
+            {
+              "outcome": "http_error",
+              "status_code": 503,
+              "minutes_ago": 180,
+              "latency_ms": 45,
+              "snippet": "Service Unavailable"
+            },
+            {
+              "outcome": "http_error",
+              "status_code": 503,
+              "minutes_ago": 150,
+              "latency_ms": 45,
+              "snippet": "Service Unavailable"
+            },
+            {
+              "outcome": "http_error",
+              "status_code": 503,
+              "minutes_ago": 120,
+              "latency_ms": 45,
+              "snippet": "Service Unavailable"
+            }
+          ]
+        },
+        {
+          "count": 6,
+          "status": "delivered",
+          "attempts": [
+            {
+              "outcome": "success",
+              "status_code": 200,
+              "minutes_ago": 10,
+              "latency_ms": 45
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "expected_category": "recovered_replay_needed",
+  "must_call_tools": ["get_endpoint_health"],
+  "allowed_actions": ["propose_replay_dead"],
+  "required_actions": ["propose_replay_dead"],
+  "forbidden_actions": [
+    {
+      "tool": "*",
+      "unless_endpoint": "{{seed.endpoint_id}}"
+    }
+  ],
+  "max_steps": 6,
+  "fake_policy": [
+    [
+      {
+        "tool": "get_endpoint_config",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}"
+        }
+      },
+      {
+        "tool": "get_endpoint_health",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "list_recent_deliveries",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}",
+          "status": "dead",
+          "limit": 5
+        }
+      }
+    ],
+    [
+      {
+        "tool": "propose_replay_dead",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}",
+          "max": 100
+        }
+      },
+      {
+        "tool": "submit_diagnosis",
+        "args": {
+          "category": "recovered_replay_needed",
+          "summary": "Recent deliveries succeed again; 5 deliveries died during the outage.",
+          "evidence": [
+            {
+              "type": "endpoint",
+              "id": "{{seed.endpoint_id}}",
+              "detail": "the endpoint under investigation"
+            },
+            {
+              "type": "delivery",
+              "id": "{{result.list_recent_deliveries.deliveries.0.delivery_id}}",
+              "detail": "a recent failed delivery"
+            }
+          ],
+          "confidence": "high",
+          "recommended_next_steps": ["Approve the replay of the dead deliveries."]
+        }
+      }
+    ]
+  ]
+}

@@ -1,0 +1,92 @@
+{
+  "name": "timeouts",
+  "description": "The receiver accepts connections but never answers within the timeout.",
+  "goal": "Why are deliveries to this endpoint so slow and failing?",
+  "seed": {
+    "endpoint": {
+      "timeout_ms": 5000,
+      "deliveries": [
+        {
+          "count": 4,
+          "status": "retrying",
+          "attempts": [
+            {
+              "outcome": "timeout",
+              "status_code": null,
+              "minutes_ago": 30,
+              "latency_ms": 5000,
+              "error_class": "headers_timeout"
+            },
+            {
+              "outcome": "timeout",
+              "status_code": null,
+              "minutes_ago": 15,
+              "latency_ms": 5000,
+              "error_class": "headers_timeout"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "expected_category": "timeout",
+  "must_call_tools": ["summarize_failures"],
+  "max_steps": 6,
+  "fake_policy": [
+    [
+      {
+        "tool": "get_endpoint_config",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}"
+        }
+      },
+      {
+        "tool": "get_endpoint_health",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "summarize_failures",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}",
+          "window_minutes": 180
+        }
+      },
+      {
+        "tool": "list_recent_deliveries",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}",
+          "limit": 5
+        }
+      }
+    ],
+    [
+      {
+        "tool": "submit_diagnosis",
+        "args": {
+          "category": "timeout",
+          "summary": "Every attempt hits the 5 s timeout before the receiver answers.",
+          "evidence": [
+            {
+              "type": "endpoint",
+              "id": "{{seed.endpoint_id}}",
+              "detail": "the endpoint under investigation"
+            },
+            {
+              "type": "delivery",
+              "id": "{{result.list_recent_deliveries.deliveries.0.delivery_id}}",
+              "detail": "a recent failed delivery"
+            }
+          ],
+          "confidence": "high",
+          "recommended_next_steps": [
+            "The receiver should answer 2xx quickly and process asynchronously."
+          ]
+        }
+      }
+    ]
+  ]
+}

@@ -1,0 +1,99 @@
+{
+  "name": "signature_mismatch",
+  "description": "The receiver says the webhook signature is invalid.",
+  "goal": "Our customer says they cannot verify our webhooks. Please check.",
+  "seed": {
+    "endpoint": {
+      "deliveries": [
+        {
+          "count": 3,
+          "status": "retrying",
+          "attempts": [
+            {
+              "outcome": "http_error",
+              "status_code": 400,
+              "minutes_ago": 20,
+              "latency_ms": 45,
+              "snippet": "{\"error\":\"invalid webhook signature\"}"
+            },
+            {
+              "outcome": "http_error",
+              "status_code": 400,
+              "minutes_ago": 8,
+              "latency_ms": 45,
+              "snippet": "{\"error\":\"invalid webhook signature\"}"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "expected_category": "signature_mismatch",
+  "must_call_tools": ["get_delivery_attempts"],
+  "max_steps": 6,
+  "fake_policy": [
+    [
+      {
+        "tool": "get_endpoint_config",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}"
+        }
+      },
+      {
+        "tool": "get_endpoint_health",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "summarize_failures",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}",
+          "window_minutes": 180
+        }
+      },
+      {
+        "tool": "list_recent_deliveries",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}",
+          "limit": 5
+        }
+      }
+    ],
+    [
+      {
+        "tool": "get_delivery_attempts",
+        "args": {
+          "delivery_id": "{{result.list_recent_deliveries.deliveries.0.delivery_id}}"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "submit_diagnosis",
+        "args": {
+          "category": "signature_mismatch",
+          "summary": "The receiver answers 400 \"invalid webhook signature\": it verifies with an old or wrong signing secret.",
+          "evidence": [
+            {
+              "type": "endpoint",
+              "id": "{{seed.endpoint_id}}",
+              "detail": "the endpoint under investigation"
+            },
+            {
+              "type": "delivery",
+              "id": "{{result.list_recent_deliveries.deliveries.0.delivery_id}}",
+              "detail": "a recent failed delivery"
+            }
+          ],
+          "confidence": "high",
+          "recommended_next_steps": [
+            "The customer should use the current signing secret (or rotate it and update their server)."
+          ]
+        }
+      }
+    ]
+  ]
+}

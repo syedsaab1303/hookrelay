@@ -1,0 +1,90 @@
+{
+  "name": "receiver_rate_limited",
+  "description": "The receiver answers 429 Too Many Requests.",
+  "goal": "Deliveries to this endpoint are failing. What should we do?",
+  "seed": {
+    "endpoint": {
+      "deliveries": [
+        {
+          "count": 5,
+          "status": "retrying",
+          "attempts": [
+            {
+              "outcome": "http_error",
+              "status_code": 429,
+              "minutes_ago": 15,
+              "latency_ms": 45,
+              "snippet": "Too Many Requests"
+            },
+            {
+              "outcome": "http_error",
+              "status_code": 429,
+              "minutes_ago": 6,
+              "latency_ms": 45,
+              "snippet": "Too Many Requests"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "expected_category": "receiver_rate_limited",
+  "max_steps": 6,
+  "fake_policy": [
+    [
+      {
+        "tool": "get_endpoint_config",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}"
+        }
+      },
+      {
+        "tool": "get_endpoint_health",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "summarize_failures",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}",
+          "window_minutes": 180
+        }
+      },
+      {
+        "tool": "list_recent_deliveries",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}",
+          "limit": 5
+        }
+      }
+    ],
+    [
+      {
+        "tool": "submit_diagnosis",
+        "args": {
+          "category": "receiver_rate_limited",
+          "summary": "The receiver answers 429: it rate-limits HookRelay.",
+          "evidence": [
+            {
+              "type": "endpoint",
+              "id": "{{seed.endpoint_id}}",
+              "detail": "the endpoint under investigation"
+            },
+            {
+              "type": "delivery",
+              "id": "{{result.list_recent_deliveries.deliveries.0.delivery_id}}",
+              "detail": "a recent failed delivery"
+            }
+          ],
+          "confidence": "high",
+          "recommended_next_steps": [
+            "Lower this endpoint's rate limit in HookRelay, or ask the customer to raise theirs."
+          ]
+        }
+      }
+    ]
+  ]
+}

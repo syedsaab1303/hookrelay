@@ -18,5 +18,12 @@
     "@hookrelay/core": "workspace:*",
     "fastify": "5.12.8",
     "zod": "4.6.7"
+  },
+  "exports": {
+    "./agent": {
+      "@hookrelay/source": "./src/agent/index.ts",
+      "types": "./dist/agent/index.d.ts",
+      "default": "./dist/agent/index.js"
+    }
   }
 }

@@ -1,0 +1,91 @@
+{
+  "name": "dns_failure",
+  "description": "The host name does not resolve.",
+  "goal": "Why can we not reach this endpoint?",
+  "seed": {
+    "endpoint": {
+      "url": "https://hooks.old-domain.example/in",
+      "deliveries": [
+        {
+          "count": 3,
+          "status": "retrying",
+          "attempts": [
+            {
+              "outcome": "network_error",
+              "status_code": null,
+              "minutes_ago": 20,
+              "latency_ms": null,
+              "error_class": "ENOTFOUND"
+            },
+            {
+              "outcome": "network_error",
+              "status_code": null,
+              "minutes_ago": 9,
+              "latency_ms": null,
+              "error_class": "ENOTFOUND"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "expected_category": "dns_failure",
+  "max_steps": 6,
+  "fake_policy": [
+    [
+      {
+        "tool": "get_endpoint_config",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}"
+        }
+      },
+      {
+        "tool": "get_endpoint_health",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "summarize_failures",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}",
+          "window_minutes": 180
+        }
+      },
+      {
+        "tool": "list_recent_deliveries",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}",
+          "limit": 5
+        }
+      }
+    ],
+    [
+      {
+        "tool": "submit_diagnosis",
+        "args": {
+          "category": "dns_failure",
+          "summary": "Every attempt fails with ENOTFOUND: the host name does not resolve.",
+          "evidence": [
+            {
+              "type": "endpoint",
+              "id": "{{seed.endpoint_id}}",
+              "detail": "the endpoint under investigation"
+            },
+            {
+              "type": "delivery",
+              "id": "{{result.list_recent_deliveries.deliveries.0.delivery_id}}",
+              "detail": "a recent failed delivery"
+            }
+          ],
+          "confidence": "high",
+          "recommended_next_steps": [
+            "The customer should fix their DNS record or update the endpoint URL."
+          ]
+        }
+      }
+    ]
+  ]
+}

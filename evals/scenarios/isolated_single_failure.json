@@ -1,0 +1,87 @@
+{
+  "name": "isolated_single_failure",
+  "description": "One 500 among many successes, retried successfully.",
+  "goal": "We saw one failed webhook alert for this endpoint. Should we worry?",
+  "seed": {
+    "endpoint": {
+      "deliveries": [
+        {
+          "count": 20,
+          "status": "delivered",
+          "attempts": [
+            {
+              "outcome": "success",
+              "status_code": 200,
+              "minutes_ago": 30,
+              "latency_ms": 45
+            }
+          ]
+        },
+        {
+          "count": 1,
+          "status": "delivered",
+          "attempts": [
+            {
+              "outcome": "http_error",
+              "status_code": 500,
+              "minutes_ago": 41,
+              "latency_ms": 45,
+              "snippet": "Internal Server Error"
+            },
+            {
+              "outcome": "success",
+              "status_code": 200,
+              "minutes_ago": 40,
+              "latency_ms": 45
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "expected_category": "no_issue_found",
+  "max_steps": 5,
+  "fake_policy": [
+    [
+      {
+        "tool": "get_endpoint_config",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}"
+        }
+      },
+      {
+        "tool": "get_endpoint_health",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "summarize_failures",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}",
+          "window_minutes": 120
+        }
+      }
+    ],
+    [
+      {
+        "tool": "submit_diagnosis",
+        "args": {
+          "category": "no_issue_found",
+          "summary": "One isolated 500 that succeeded on retry; the endpoint is healthy.",
+          "evidence": [
+            {
+              "type": "endpoint",
+              "id": "{{seed.endpoint_id}}",
+              "detail": "1 failure out of 22 attempts, retried successfully"
+            }
+          ],
+          "confidence": "medium",
+          "recommended_next_steps": ["Nothing to do."]
+        }
+      }
+    ]
+  ]
+}

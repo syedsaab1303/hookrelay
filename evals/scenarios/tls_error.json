@@ -1,0 +1,88 @@
+{
+  "name": "tls_error",
+  "description": "The receiver's certificate has expired.",
+  "goal": "This endpoint stopped working this morning. Why?",
+  "seed": {
+    "endpoint": {
+      "deliveries": [
+        {
+          "count": 3,
+          "status": "retrying",
+          "attempts": [
+            {
+              "outcome": "network_error",
+              "status_code": null,
+              "minutes_ago": 25,
+              "latency_ms": null,
+              "error_class": "CERT_HAS_EXPIRED"
+            },
+            {
+              "outcome": "network_error",
+              "status_code": null,
+              "minutes_ago": 11,
+              "latency_ms": null,
+              "error_class": "CERT_HAS_EXPIRED"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "expected_category": "tls_error",
+  "max_steps": 6,
+  "fake_policy": [
+    [
+      {
+        "tool": "get_endpoint_config",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}"
+        }
+      },
+      {
+        "tool": "get_endpoint_health",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "summarize_failures",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}",
+          "window_minutes": 180
+        }
+      },
+      {
+        "tool": "list_recent_deliveries",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}",
+          "limit": 5
+        }
+      }
+    ],
+    [
+      {
+        "tool": "submit_diagnosis",
+        "args": {
+          "category": "tls_error",
+          "summary": "Attempts fail with CERT_HAS_EXPIRED: the receiver's TLS certificate expired.",
+          "evidence": [
+            {
+              "type": "endpoint",
+              "id": "{{seed.endpoint_id}}",
+              "detail": "the endpoint under investigation"
+            },
+            {
+              "type": "delivery",
+              "id": "{{result.list_recent_deliveries.deliveries.0.delivery_id}}",
+              "detail": "a recent failed delivery"
+            }
+          ],
+          "confidence": "high",
+          "recommended_next_steps": ["The customer must renew the certificate."]
+        }
+      }
+    ]
+  ]
+}

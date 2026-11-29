@@ -1,0 +1,98 @@
+{
+  "name": "receiver_auth_rejected",
+  "description": "The receiver rejects every request with 401/403.",
+  "goal": "This endpoint rejects our webhooks. Why?",
+  "seed": {
+    "endpoint": {
+      "deliveries": [
+        {
+          "count": 3,
+          "status": "retrying",
+          "attempts": [
+            {
+              "outcome": "http_error",
+              "status_code": 401,
+              "minutes_ago": 25,
+              "latency_ms": 45,
+              "snippet": "{\"error\":\"unauthorized\"}"
+            },
+            {
+              "outcome": "http_error",
+              "status_code": 403,
+              "minutes_ago": 12,
+              "latency_ms": 45,
+              "snippet": "{\"error\":\"forbidden: IP not allowed\"}"
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "expected_category": "receiver_auth_rejected",
+  "max_steps": 6,
+  "fake_policy": [
+    [
+      {
+        "tool": "get_endpoint_config",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}"
+        }
+      },
+      {
+        "tool": "get_endpoint_health",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "summarize_failures",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}",
+          "window_minutes": 180
+        }
+      },
+      {
+        "tool": "list_recent_deliveries",
+        "args": {
+          "endpoint_id": "{{seed.endpoint_id}}",
+          "limit": 5
+        }
+      }
+    ],
+    [
+      {
+        "tool": "get_delivery_attempts",
+        "args": {
+          "delivery_id": "{{result.list_recent_deliveries.deliveries.0.delivery_id}}"
+        }
+      }
+    ],
+    [
+      {
+        "tool": "submit_diagnosis",
+        "args": {
+          "category": "receiver_auth_rejected",
+          "summary": "The receiver answers 401/403: it rejects HookRelay requests (credentials or IP allowlist).",
+          "evidence": [
+            {
+              "type": "endpoint",
+              "id": "{{seed.endpoint_id}}",
+              "detail": "the endpoint under investigation"
+            },
+            {
+              "type": "delivery",
+              "id": "{{result.list_recent_deliveries.deliveries.0.delivery_id}}",
+              "detail": "a recent failed delivery"
+            }
+          ],
+          "confidence": "high",
+          "recommended_next_steps": [
+            "The customer should allow HookRelay in their auth or IP rules."
+          ]
+        }
+      }
+    ]
+  ]
+}

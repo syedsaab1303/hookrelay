@@ -104,6 +104,11 @@ jobs:
       - name: End-to-end tests
         run: pnpm test:e2e
 
+      # The agent eval suite with scripted policies (FakeLlmClient): harness, tools, guardrails and
+      # scoring against the real database. It does not measure a model; `pnpm eval:live` does (manual).
+      - name: Agent evals (scripted)
+        run: pnpm eval
+
       - name: Stack logs on failure
         if: failure()
         run: docker compose -f docker-compose.test.yml logs --tail 200
