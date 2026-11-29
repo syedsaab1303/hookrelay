@@ -10,6 +10,7 @@ export * from './kafka';
 export * from './llm';
 export * from './logger';
 export * from './messages';
+export * from './metrics';
 export * from './outbox';
 export * from './pagination';
 export * from './rate-limiter';

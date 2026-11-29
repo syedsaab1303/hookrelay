@@ -8,6 +8,9 @@ import { z } from 'zod';
 
 export const portSchema = z.coerce.number().int().min(1).max(65535);
 
+/** Port of a metrics server. 0 = any free port (tests that start several processes use it). */
+export const metricsPortSchema = z.coerce.number().int().min(0).max(65535);
+
 export const logLevelSchema = z
   .enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent'])
   .default('info');
@@ -43,6 +46,11 @@ export const baseConfigSchema = z.object({
   KAFKA_CLIENT_ID: z.string().min(1).default('hookrelay'),
   /** Prefix for every Redis key. Empty normally; tests use their own so they never touch dev data. */
   REDIS_KEY_PREFIX: z.string().max(100).default(''),
+  /**
+   * Interface for the Prometheus metrics server (BUILD_SPEC 9: its own port, not the public API).
+   * 127.0.0.1 is enough for Prometheus in Docker Desktop (host.docker.internal); 0.0.0.0 in a container.
+   */
+  METRICS_HOST: z.string().min(1).default('127.0.0.1'),
 });
 
 export type BaseConfig = z.infer<typeof baseConfigSchema>;
