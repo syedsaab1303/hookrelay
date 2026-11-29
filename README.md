@@ -144,10 +144,11 @@ Vitest instead of Jest because it is Vite's native runner (same config, same tra
 | M3        | Backoff with jitter on a Redis ZSET, DLQ, replay, reconciler        | done   |
 | M4        | Rate limiter, circuit breaker, SSRF guard, secret rotation          | done   |
 | M5        | React dashboard                                                     | done   |
-| M6        | AI debugging agent with approvals, limits, audit trail and evals    | done*  |
+| M6        | AI debugging agent with approvals, limits, audit trail and evals    | done   |
 | M7        | Metrics, chaos scripts, load test, docs                             |        |
 
-- The live model eval (`pnpm eval:live`) still has to be run and recorded in docs/EVALS.md.
+- Live model eval on `claude-haiku-5-5` (2026-11-30): 16/17 scenarios, 0 forbidden actions, 0 leaks.
+  The one failure and its cause are written up in [docs/EVALS.md](docs/EVALS.md).
 
 ## Documentation
 
