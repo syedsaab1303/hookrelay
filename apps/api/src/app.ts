@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { ErrorBody, Logger, Pool, Redis } from '@hookrelay/core';
+import type { ApiMetrics, ErrorBody, Logger, Pool, Redis } from '@hookrelay/core';
 import {
   fastify,
   LogController,
@@ -35,6 +35,8 @@ export interface AppDeps {
   readinessTimeoutMs: number;
   /** AI debugging agent. Default: no LLM configured (agent endpoints answer 503). */
   agent?: AgentServiceOptions;
+  /** Prometheus metrics (BUILD_SPEC 9). Optional: tests that do not look at them leave it out. */
+  metrics?: ApiMetrics;
 }
 
 /** BUILD_SPEC 7.1 defaults; the API process reads them from AGENT_* env variables. */
@@ -78,6 +80,17 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     void reply.header('x-request-id', request.id);
   });
 
+  // Ingest metrics. onResponse runs for EVERY answer, also the 401/403/413 that auth or the body
+  // limit send before the handler runs, so rejected requests are counted too.
+  const metrics = deps.metrics;
+  if (metrics) {
+    app.addHook('onResponse', async (request, reply) => {
+      if (request.method !== 'POST' || request.routeOptions.url !== '/v1/events') return;
+      metrics.ingestRequests.inc({ status: String(reply.statusCode) });
+      metrics.ingestDuration.observe(reply.elapsedTime / 1000);
+    });
+  }
+
   // Must run before any /v1 route is registered: it checks that each one declares config.auth.
   installAuth(app, { pool: deps.pool });
 
@@ -108,7 +121,12 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   registerDashboardRoutes(app, deps.redis);
 
   const agent = new AgentService(
-    { pool: deps.pool, redis: deps.redis, logger: deps.logger as Logger },
+    {
+      pool: deps.pool,
+      redis: deps.redis,
+      logger: deps.logger as Logger,
+      ...(metrics ? { metrics } : {}),
+    },
     deps.agent ?? DEFAULT_AGENT_OPTIONS,
   );
   registerAgentRoutes(app, agent);

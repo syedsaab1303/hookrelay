@@ -1,4 +1,12 @@
-import type { LlmClient, Logger, Pool, Redis, TenantScope } from '@hookrelay/core';
+import type {
+  ApiMetrics,
+  LlmClient,
+  LlmUsage,
+  Logger,
+  Pool,
+  Redis,
+  TenantScope,
+} from '@hookrelay/core';
 import { actorOf, type AuthContext } from '../auth';
 import { HttpError, notFound } from '../errors';
 import { writeAudit } from '../services/audit';
@@ -40,7 +48,7 @@ export class AgentService {
   private readonly active = new Set<Promise<void>>();
 
   constructor(
-    private readonly deps: { pool: Pool; redis: Redis; logger: Logger },
+    private readonly deps: { pool: Pool; redis: Redis; logger: Logger; metrics?: ApiMetrics },
     private readonly options: AgentServiceOptions,
   ) {}
 
@@ -135,13 +143,17 @@ export class AgentService {
         },
         goal,
       );
-      await finishRun(scope, runId, await this.toResult(scope, runId, outcome, llm));
+      const result = await this.toResult(scope, runId, outcome, llm);
+      // Counted before the row is written, so anyone who sees the finished run also sees the count.
+      this.observe(result.status, result.usage);
+      await finishRun(scope, runId, result);
       this.deps.logger.info(
         { run_id: runId, status: outcome.status, steps: outcome.steps, usage: outcome.usage },
         'agent run finished',
       );
     } catch (err) {
       this.deps.logger.error({ err, run_id: runId }, 'agent run crashed');
+      this.observe('failed', { inputTokens: 0, outputTokens: 0 });
       await finishRun(scope, runId, {
         status: 'failed',
         diagnosis: null,
@@ -149,6 +161,14 @@ export class AgentService {
         usage: { inputTokens: 0, outputTokens: 0 },
       }).catch(() => {});
     }
+  }
+
+  private observe(status: string, usage: LlmUsage): void {
+    const metrics = this.deps.metrics;
+    if (!metrics) return;
+    metrics.agentRuns.inc({ status });
+    metrics.llmTokens.inc({ direction: 'input' }, usage.inputTokens);
+    metrics.llmTokens.inc({ direction: 'output' }, usage.outputTokens);
   }
 
   private async toResult(scope: TenantScope, runId: string, outcome: LoopOutcome, llm: LlmClient) {

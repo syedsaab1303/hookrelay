@@ -1,9 +1,12 @@
 import {
+  createApiMetrics,
   createKafka,
   createLogger,
+  createMetricsRegistry,
   createPool,
   createRedis,
   loadConfig,
+  startMetricsServer,
   type Logger,
 } from '@hookrelay/core';
 import { AnthropicLlmClient } from './agent/anthropic-client';
@@ -44,6 +47,16 @@ async function main(): Promise<void> {
     logger,
   }).admin();
 
+  // Prometheus scrapes GET /metrics on its own port; the public API never serves metrics.
+  const registry = createMetricsRegistry();
+  const metrics = createApiMetrics(registry);
+  const metricsServer = await startMetricsServer({
+    registry,
+    host: config.METRICS_HOST,
+    port: config.API_METRICS_PORT,
+    logger,
+  });
+
   const app = buildApp({
     logger,
     pool,
@@ -53,6 +66,7 @@ async function main(): Promise<void> {
       devAllowHosts: config.SSRF_DEV_ALLOW_HOSTS,
     },
     readinessTimeoutMs: config.READINESS_TIMEOUT_MS,
+    metrics,
     agent: {
       llm,
       limits: {
@@ -73,7 +87,12 @@ async function main(): Promise<void> {
 
   registerShutdown(logger, async () => {
     await app.close(); // stop accepting requests, finish in-flight ones
-    await Promise.allSettled([pool.end(), redis.quit(), kafkaAdmin.disconnect()]);
+    await Promise.allSettled([
+      metricsServer.close(),
+      pool.end(),
+      redis.quit(),
+      kafkaAdmin.disconnect(),
+    ]);
   });
 
   await app.listen({ host: config.API_HOST, port: config.API_PORT });
