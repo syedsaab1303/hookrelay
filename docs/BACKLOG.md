@@ -26,3 +26,6 @@ Ideas that are out of scope for now (BUILD_SPEC 1.1: new ideas go here, not into
 - Agent: server-side refusal fallbacks when LLM_MODEL is an Opus/Sonnet-class model (ADR-052).
 - Agent: retry an action left `approved` by a crash between claim and execution (ADR-048).
 - Agent metrics `hookrelay_agent_runs_total`, `hookrelay_llm_tokens_total` (M7, BUILD_SPEC 9).
+- e2e: save the worker's and api's logs when an assertion fails, not only on waitFor timeouts. On
+  2026-11-29/30 two full dev-machine e2e runs each had one timing failure in retries.e2e (the Redis
+  flush test; a 24 s first-retry gap in scenario 2) that never reproduced alone or in a fresh clone.
