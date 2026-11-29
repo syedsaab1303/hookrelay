@@ -696,6 +696,41 @@ UPDATE ... FROM picked`), which PostgreSQL evaluates once.
 
 ---
 
+## Cross-cutting
+
+### ADR-054: Fastify, not Express, for the HTTP apps
+
+- **Context:** BUILD_SPEC 3 chose "Fastify + zod". The owner knows Express and Hapi, and an interviewer
+  may ask "why not Express?". Today api and mock-receiver run Fastify 5.12.8: 35 routes, 26 files.
+- **Options:** Express 5, Hapi, Fastify, NestJS.
+- **Choice: Fastify**, for what the code actually uses:
+  1. **A schema per route for input AND output.** zod validates body, query and params, and every
+     response is serialised through its schema, which drops undeclared fields: a column such as
+     `key_hash` cannot leak even if a query selects it (ADR-014). Express has no response schemas;
+     every handler would have to remember to pick fields.
+  2. **Lifecycle hooks:** `onRoute` makes the app refuse to start if a `/v1` route does not declare
+     its capability (`config.auth`); `onRequest` does authentication and RBAC once for every route;
+     `onClose`/`preClose` drain agent runs and close pools. In Express this is middleware order
+     by convention, with no hook at route registration.
+  3. **pino is Fastify's own logger**, with a request id on every line and redaction (Express: add
+     pino-http and wire it yourself).
+  4. **`app.inject()`**: 60 test calls go through routing, hooks, validation and serialisation
+     in-process, without opening a port (Express: supertest).
+  5. async/await everywhere: a thrown error reaches one `setErrorHandler`, so every error has the
+     same `{error: {code, message, request_id}}` shape (Express 5 now forwards rejected promises too;
+     Express 4 did not).
+  6. Speed (faster routing and JSON serialisation) is real but is NOT a reason at this scale.
+- **Trade-offs:** a smaller middleware ecosystem than Express, and an encapsulation (plugin) model to
+  learn (this codebase barely needs it). Moving to Express now would rewrite 26 files and the test
+  setup for no product change.
+- **Differently when:** a team whose services already run Express, or that depends on Express-only
+  middleware; NestJS when a large team wants enforced module and DI conventions.
+- **For someone who knows Hapi:** the model is close: route options with validation (Hapi
+  `options.validate` / `response.schema`), lifecycle extension points (`server.ext`), and
+  `server.inject()`.
+
+---
+
 ## Open questions for the owner
 
 - None blocking.
