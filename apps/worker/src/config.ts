@@ -1,5 +1,10 @@
 import { hostname } from 'node:os';
-import { baseConfigSchema, csvListSchema, encryptionKeySchema } from '@hookrelay/core';
+import {
+  baseConfigSchema,
+  csvListSchema,
+  encryptionKeySchema,
+  metricsPortSchema,
+} from '@hookrelay/core';
 import { z } from 'zod';
 
 const ms = (min: number, max: number) => z.coerce.number().int().min(min).max(max);
@@ -13,6 +18,11 @@ export const workerConfigSchema = baseConfigSchema.extend({
     .string()
     .min(1)
     .default(() => `${hostname()}-${process.pid}`),
+  /**
+   * GET /metrics for Prometheus. A second worker on the same machine needs another port (or 0).
+   * Its own name (not METRICS_PORT): api and worker share one .env in dev.
+   */
+  WORKER_METRICS_PORT: metricsPortSchema.default(9465),
   /** Decrypts endpoint signing secrets (same key as the API's). */
   SECRET_ENC_KEY: encryptionKeySchema,
 

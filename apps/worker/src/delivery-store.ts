@@ -160,6 +160,11 @@ export interface RecordedAttempt {
   leaseLost: boolean;
   /** When `retrying`: the due time to put in the retry schedule (epoch ms). */
   nextAttemptAtMs: number | null;
+  /**
+   * When `delivered`: seconds from the event's creation to delivery, both on the PostgreSQL clock
+   * (`delivered_at - events.created_at`, the same formula PERF.md uses). Otherwise null.
+   */
+  e2eSeconds: number | null;
 }
 
 /**
@@ -226,7 +231,7 @@ export async function recordAttemptResult(
       ],
     );
 
-    const updated = await query<{ status: DeliveryStatus }>(
+    const updated = await query<{ status: DeliveryStatus; e2eSeconds: number | null }>(
       client,
       `UPDATE deliveries
           SET status = $3,
@@ -240,7 +245,11 @@ export async function recordAttemptResult(
               lease_expires_at = NULL,
               updated_at = now()
         WHERE id = $1 AND tenant_id = $2 AND status = 'in_flight' AND lease_owner = $6
-        RETURNING status`,
+        RETURNING status,
+                  CASE WHEN status = 'delivered' THEN
+                    EXTRACT(EPOCH FROM delivered_at - (SELECT e.created_at FROM events e
+                                                        WHERE e.id = deliveries.event_id))::float8
+                  END AS "e2eSeconds"`,
       [
         input.deliveryId,
         claim.tenantId,
@@ -252,9 +261,14 @@ export async function recordAttemptResult(
       ],
     );
     const row = updated[0];
-    if (!row) return { status: null, leaseLost: true, nextAttemptAtMs: null };
+    if (!row) return { status: null, leaseLost: true, nextAttemptAtMs: null, e2eSeconds: null };
     if (row.status === 'dead') await enqueueDeadLetter(client, input.deliveryId);
-    return { status: row.status, leaseLost: false, nextAttemptAtMs: next.nextAttemptAtMs };
+    return {
+      status: row.status,
+      leaseLost: false,
+      nextAttemptAtMs: next.nextAttemptAtMs,
+      e2eSeconds: row.e2eSeconds,
+    };
   });
 }
 

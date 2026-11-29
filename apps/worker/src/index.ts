@@ -1,14 +1,18 @@
 import {
   createKafka,
   createLogger,
+  createMetricsRegistry,
   createPool,
   createProducer,
   createRedis,
+  createWorkerMetrics,
   loadConfig,
+  startMetricsServer,
 } from '@hookrelay/core';
 import { breakerConfigOf, retryPolicyOf, workerConfigSchema } from './config';
 import { startDeliveryConsumer } from './delivery-consumer';
 import { createDeliveryAgent } from './http-client';
+import { observeProcessResult, observeReconcile, sampleQueues } from './metrics';
 import { startOutboxRelay } from './outbox-relay';
 import { processDeliveryMessage } from './process-message';
 import { startReconciler } from './reconciler';
@@ -20,6 +24,7 @@ import { startRetryScheduler } from './retry-scheduler';
  * - delivery consumer: Kafka -> breaker / rate limit -> claim -> SSRF check -> sign -> POST -> record
  * - retry scheduler:   due retries in the Redis sorted set -> outbox (atomic Lua pop)
  * - reconciler:        rebuilds lost work from PostgreSQL (expired leases, lost messages, parked rows)
+ * Plus GET /metrics for Prometheus on WORKER_METRICS_PORT.
  */
 async function main(): Promise<void> {
   const config = loadConfig(workerConfigSchema);
@@ -42,6 +47,18 @@ async function main(): Promise<void> {
   });
   const producer = createProducer(kafka);
   await producer.connect();
+
+  const registry = createMetricsRegistry();
+  const metrics = createWorkerMetrics(registry, {
+    sample: () => sampleQueues({ pool, redis }),
+    onSampleError: (err) => logger.warn({ err }, 'metrics: queue sample failed'),
+  });
+  const metricsServer = await startMetricsServer({
+    registry,
+    host: config.METRICS_HOST,
+    port: config.WORKER_METRICS_PORT,
+    logger,
+  });
 
   const ssrf = { devAllowHosts: config.SSRF_DEV_ALLOW_HOSTS };
   const agent = createDeliveryAgent({ connectTimeoutMs: config.DELIVERY_CONNECT_TIMEOUT_MS, ssrf });
@@ -70,6 +87,7 @@ async function main(): Promise<void> {
     batchSize: config.RECONCILER_BATCH_SIZE,
     retryGraceMs: config.RECONCILE_RETRY_GRACE_MS,
     pendingGraceMs: config.RECONCILE_PENDING_GRACE_MS,
+    onReport: (report) => observeReconcile(metrics, report),
   });
   const consumer = await startDeliveryConsumer({
     kafka,
@@ -78,8 +96,8 @@ async function main(): Promise<void> {
     groupId: config.KAFKA_CONSUMER_GROUP,
     sessionTimeoutMs: config.KAFKA_SESSION_TIMEOUT_MS,
     concurrency: config.CONSUMER_CONCURRENCY,
-    handle: (message) =>
-      processDeliveryMessage(
+    handle: async (message) => {
+      const result = await processDeliveryMessage(
         {
           pool,
           redis,
@@ -92,9 +110,13 @@ async function main(): Promise<void> {
           retryPolicy,
           breaker: breakerConfigOf(config),
           ssrf,
+          onFailOpen: (component) => metrics.redisFailOpen.inc({ component }),
         },
         message,
-      ),
+      );
+      observeProcessResult(metrics, result);
+      return result;
+    },
   });
   logger.info('worker started: outbox relay, delivery consumer, retry scheduler, reconciler');
 
@@ -108,7 +130,7 @@ async function main(): Promise<void> {
       .then(() => consumer.stop())
       .then(() => producer.disconnect())
       .then(() => agent.close())
-      .then(() => Promise.allSettled([pool.end(), redis.quit()]))
+      .then(() => Promise.allSettled([metricsServer.close(), pool.end(), redis.quit()]))
       .then(
         () => process.exit(0),
         (err: unknown) => {

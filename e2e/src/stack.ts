@@ -90,6 +90,7 @@ export async function startStack(label: string): Promise<Stack> {
     ...appEnv,
     API_HOST: '127.0.0.1',
     API_PORT: String(apiPort),
+    API_METRICS_PORT: '0', // any free port: never clashes with a `pnpm dev` api
   });
   const receiver = startApp('receiver', 'apps/mock-receiver/src/index.ts', {
     LOG_LEVEL: 'warn',
@@ -157,6 +158,7 @@ export async function startWorker(
   const worker = startApp(workerId, 'apps/worker/src/index.ts', {
     ...stack.appEnv,
     WORKER_ID: workerId,
+    WORKER_METRICS_PORT: '0', // several workers run at once
     KAFKA_CONSUMER_GROUP: stack.consumerGroup,
     KAFKA_SESSION_TIMEOUT_MS: '10000',
     OUTBOX_POLL_MS: '100',

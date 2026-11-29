@@ -57,7 +57,7 @@ export interface ProcessDeps {
   breaker: BreakerConfig;
   ssrf: SsrfOptions;
   logger?: Logger;
-  /** Called when a Redis-backed check failed and we went ahead anyway (a metric in M7). */
+  /** Called when a Redis-backed check failed and we went ahead anyway (counted as a metric). */
   onFailOpen?: (component: 'breaker' | 'rate_limiter' | 'retry_schedule') => void;
   /** Clock in milliseconds and random source, injectable for tests. */
   now?: () => number;
@@ -87,6 +87,8 @@ export type ProcessResult =
       status: DeliveryStatus | null;
       leaseLost: boolean;
       nextAttemptAtMs: number | null;
+      /** Event created to delivered (PostgreSQL clock), when this attempt delivered it. */
+      e2eSeconds: number | null;
     };
 
 /** Every HTTP call ends at least this long before the lease does. */
@@ -253,6 +255,7 @@ export async function processDeliveryMessage(
     status: recorded.status,
     leaseLost: recorded.leaseLost,
     nextAttemptAtMs: recorded.nextAttemptAtMs,
+    e2eSeconds: recorded.e2eSeconds,
   };
 }
 

@@ -194,12 +194,18 @@ export async function releaseParked(
 }
 
 export function startReconciler(
-  deps: ReconcilerDeps & { logger: Logger; intervalMs: number },
+  deps: ReconcilerDeps & {
+    logger: Logger;
+    intervalMs: number;
+    /** Called after every run (the worker counts it as metrics). */
+    onReport?: (report: ReconcileReport) => void;
+  },
 ): Loop {
   const logger = deps.logger.child({ loop: 'reconciler' });
   return startLoop(
     async () => {
       const report = await reconcileOnce(deps);
+      deps.onReport?.(report);
       const changed = Object.values(report).some((n) => n > 0);
       if (changed) logger.info(report, 'reconciler repaired deliveries');
       const fullBatch = Object.values(report).some((n) => n >= deps.batchSize);

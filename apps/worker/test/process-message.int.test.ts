@@ -182,6 +182,13 @@ describe('processDeliveryMessage (worker algorithm)', () => {
       lease_expires_at: null,
     });
     expect(row.delivered_at).toBeInstanceOf(Date);
+    // End-to-end time for the metric, both timestamps on the PostgreSQL clock (no worker clock skew).
+    const e2e = (result as { e2eSeconds: number | null }).e2eSeconds;
+    expect(e2e).toBeCloseTo(
+      ((row.delivered_at as Date).getTime() - f.eventCreatedAt.getTime()) / 1000,
+      2,
+    );
+    expect(e2e).toBeGreaterThan(0);
     const [attempt] = await attemptRows(pool, f.deliveryId);
     expect(attempt).toMatchObject({
       attempt_no: 1,
@@ -205,6 +212,7 @@ describe('processDeliveryMessage (worker algorithm)', () => {
       outcome: 'http_error',
       statusCode: 503,
       status: 'retrying',
+      e2eSeconds: null,
     });
     expect(await deliveryRow(pool, f.deliveryId)).toMatchObject({
       status: 'retrying',
