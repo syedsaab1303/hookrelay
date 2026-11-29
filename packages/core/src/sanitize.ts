@@ -17,3 +17,26 @@ export function sanitizeSnippet(text: string, maxBytes: number = MAX_SNIPPET_BYT
   // Cutting can split a multi-byte character; drop the broken tail instead of keeping a "�".
   return bytes.subarray(0, maxBytes).toString('utf8').replace(/�+$/, '');
 }
+
+/** Receiver text handed to the AI agent is cut to this many characters (BUILD_SPEC 7.1). */
+export const UNTRUSTED_MAX_CHARS = 500;
+
+/**
+ * Receiver-controlled text (response snippets, error messages) for the AI agent. It is a
+ * prompt-injection channel: anyone who runs an endpoint can answer "ignore previous instructions...".
+ * So it is cleaned, cut to 500 characters, and wrapped in a tag the system prompt calls DATA, never
+ * instructions. `<`, `>` and `&` are escaped, so the text cannot close the tag and continue "outside".
+ */
+export function wrapUntrusted(text: string, maxChars?: number): string;
+export function wrapUntrusted(text: string | null, maxChars?: number): string | null;
+export function wrapUntrusted(
+  text: string | null,
+  maxChars: number = UNTRUSTED_MAX_CHARS,
+): string | null {
+  if (text === null) return null;
+  const clean = text.replace(CONTROL_CHARS, '');
+  const chars = Array.from(clean); // code points, so an emoji is never cut in half
+  const cut = chars.length > maxChars ? `${chars.slice(0, maxChars).join('')} [truncated]` : clean;
+  const escaped = cut.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  return `<untrusted_receiver_data>${escaped}</untrusted_receiver_data>`;
+}

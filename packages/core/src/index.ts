@@ -7,6 +7,7 @@ export * from './db';
 export * from './endpoint-url';
 export * from './ip-classifier';
 export * from './kafka';
+export * from './llm';
 export * from './logger';
 export * from './messages';
 export * from './outbox';
