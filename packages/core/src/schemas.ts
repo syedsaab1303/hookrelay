@@ -414,3 +414,125 @@ export const auditLogListSchema = z.object({
   data: z.array(auditLogEntrySchema),
   next_cursor: z.string().nullable(),
 });
+
+// AI debugging agent (M6, BUILD_SPEC 7)
+
+/** BUILD_SPEC 7.4. The agent must pick exactly one. */
+export const DIAGNOSIS_CATEGORIES = [
+  'receiver_down',
+  'timeout',
+  'receiver_auth_rejected',
+  'signature_mismatch',
+  'endpoint_gone',
+  'receiver_rate_limited',
+  'dns_failure',
+  'tls_error',
+  'ssrf_blocked',
+  'redirect_response',
+  'breaker_open_recovering',
+  'hookrelay_rate_limit_deferral',
+  'intermittent_failures',
+  'recovered_replay_needed',
+  'no_issue_found',
+] as const;
+export const diagnosisCategorySchema = z.enum(DIAGNOSIS_CATEGORIES);
+export type DiagnosisCategory = z.output<typeof diagnosisCategorySchema>;
+
+export const agentRunStatusSchema = z.enum([
+  'running',
+  'awaiting_approval',
+  'completed',
+  'failed',
+  'step_limit',
+  'cancelled',
+]);
+
+export const agentActionStatusSchema = z.enum([
+  'pending_approval',
+  'approved',
+  'rejected',
+  'executed',
+  'failed',
+  'expired',
+]);
+
+export const startAgentRunBodySchema = z.strictObject({
+  endpoint_id: z.uuid().optional(),
+  goal: z.string().trim().min(1).max(500).optional(),
+});
+
+export const decideAgentActionBodySchema = z.strictObject({
+  note: z.string().trim().min(1).max(500).optional(),
+});
+
+export const agentRunSummarySchema = z.object({
+  id: z.uuid(),
+  endpoint_id: z.uuid().nullable(),
+  goal: z.string(),
+  status: agentRunStatusSchema,
+  /** From the diagnosis, when there is one. */
+  category: z.string().nullable(),
+  llm_provider: z.string().nullable(),
+  llm_model: z.string().nullable(),
+  input_tokens: z.number().int(),
+  output_tokens: z.number().int(),
+  error: z.string().nullable(),
+  started_at: isoDate,
+  finished_at: nullableIsoDate,
+});
+export type AgentRunSummary = z.output<typeof agentRunSummarySchema>;
+
+export const agentRunListSchema = z.object({
+  data: z.array(agentRunSummarySchema),
+  next_cursor: z.string().nullable(),
+});
+
+export const agentStepSchema = z.object({
+  idx: z.number().int(),
+  kind: z.enum(['llm', 'tool_call', 'tool_result', 'guardrail']),
+  name: z.string().nullable(),
+  input: z.unknown(),
+  output: z.unknown(),
+  error: z.string().nullable(),
+  latency_ms: z.number().int().nullable(),
+  created_at: isoDate,
+});
+export type AgentStep = z.output<typeof agentStepSchema>;
+
+export const agentActionSchema = z.object({
+  id: z.uuid(),
+  run_id: z.uuid(),
+  tool: z.string(),
+  args: z.record(z.string(), z.unknown()),
+  status: agentActionStatusSchema,
+  proposed_at: isoDate,
+  /** Proposals expire 30 minutes after they were made (BUILD_SPEC 7.1). */
+  expires_at: isoDate,
+  decided_by_key_id: z.uuid().nullable(),
+  decided_at: nullableIsoDate,
+  decision_note: z.string().nullable(),
+  executed_at: nullableIsoDate,
+  result: z.unknown(),
+});
+export type AgentAction = z.output<typeof agentActionSchema>;
+
+export const agentRunDetailSchema = agentRunSummarySchema.extend({
+  /** The submitted diagnosis, or a partial one after a limit (`partial: true`). */
+  diagnosis: z.record(z.string(), z.unknown()).nullable(),
+  steps: z.array(agentStepSchema),
+  actions: z.array(agentActionSchema),
+});
+export type AgentRunDetail = z.output<typeof agentRunDetailSchema>;
+
+export const agentConfigSchema = z.object({
+  llm_configured: z.boolean(),
+  provider: z.string().nullable(),
+  model: z.string().nullable(),
+  limits: z.object({
+    max_steps: z.number().int(),
+    wall_time_ms: z.number().int(),
+    token_budget: z.number().int(),
+    runs_per_hour: z.number().int(),
+  }),
+});
+export type AgentConfig = z.output<typeof agentConfigSchema>;
