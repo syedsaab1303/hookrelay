@@ -1,5 +1,11 @@
 import { describe, expect, it } from '@jest/globals';
-import { ingestStatsOf, markdownTable, parseArgs, type StepResult } from '../src/report';
+import {
+  ingestStatsOf,
+  markdownTable,
+  parseArgs,
+  powerSourceOf,
+  type StepResult,
+} from '../src/report';
 
 /** A trimmed k6 handleSummary() object, in the shape k6 2.4 writes it. */
 const summary = {
@@ -20,6 +26,9 @@ const summary = {
       },
     },
     dropped_iterations: { type: 'counter', values: { count: 3, rate: 0.08 } },
+    status_202: { type: 'counter', values: { count: 1743, rate: 49.8 } },
+    status_500: { type: 'counter', values: { count: 5, rate: 0.1 } },
+    status_none: { type: 'counter', values: { count: 2, rate: 0.05 } },
   },
 };
 
@@ -36,6 +45,7 @@ describe('ingestStatsOf', () => {
       p99Ms: 41.3,
       maxMs: 120.7,
       durationS: 35.0125,
+      statuses: { '202': 1743, '500': 5, none: 2 },
     });
   });
 
@@ -122,5 +132,20 @@ describe('markdownTable', () => {
     expect(markdownTable([row]).split('\n')[2]).toBe(
       '| 400 | 50.0 | 7.5 / 18.9 / 41.3 | 7 | 0 / 10 | - | - | - |',
     );
+  });
+});
+
+describe('powerSourceOf', () => {
+  // Win32_Battery.BatteryStatus: on battery = 1 (discharging), 4 (low), 5 (critical); 2, 3 and 6-9 =
+  // on AC (charging or full). A laptop on battery runs slower: the first two runs here did.
+  it('reads Windows battery status codes', () => {
+    expect(['1', '4', '5'].map(powerSourceOf)).toEqual(['battery', 'battery', 'battery']);
+    expect(['2', '3', '6', '9'].map(powerSourceOf)).toEqual(['ac', 'ac', 'ac', 'ac']);
+  });
+
+  it('no battery (a desktop) is mains power; anything else is unknown', () => {
+    expect(powerSourceOf('')).toBe('ac');
+    expect(powerSourceOf('banana')).toBe('unknown');
+    expect(powerSourceOf(null)).toBe('unknown');
   });
 });

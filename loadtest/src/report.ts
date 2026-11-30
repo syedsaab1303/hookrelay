@@ -19,6 +19,8 @@ export interface IngestStats {
   p99Ms: number;
   maxMs: number;
   durationS: number;
+  /** Answers by HTTP status ("none" = no answer within the 10 s timeout), from ingest.js's counters. */
+  statuses: Record<string, number>;
 }
 
 export interface DeliveryStats {
@@ -72,6 +74,11 @@ export function ingestStatsOf(summary: {
     p99Ms: value(duration, 'p(99)'),
     maxMs: value(duration, 'max'),
     durationS: (summary.state.testRunDurationMs ?? 0) / 1000,
+    statuses: Object.fromEntries(
+      Object.entries(summary.metrics)
+        .filter(([name, m]) => name.startsWith('status_') && (m?.values['count'] ?? 0) > 0)
+        .map(([name, m]) => [name.slice('status_'.length), m?.values['count'] ?? 0]),
+    ),
   };
 }
 
@@ -197,4 +204,19 @@ export function markdownTable(rows: StepResult[]): string {
     );
   }
   return lines.join('\n');
+}
+
+export type PowerSource = 'ac' | 'battery' | 'unknown';
+
+/**
+ * Win32_Battery.BatteryStatus as printed by PowerShell: 1, 4, 5 = on battery; 2, 3, 6-9 = on AC.
+ * Empty = no battery (a desktop), null = could not ask. A laptop on battery runs slower.
+ */
+export function powerSourceOf(status: string | null): PowerSource {
+  if (status === null) return 'unknown';
+  const code = status.trim();
+  if (code === '') return 'ac';
+  if (['1', '4', '5'].includes(code)) return 'battery';
+  if (['2', '3', '6', '7', '8', '9'].includes(code)) return 'ac';
+  return 'unknown';
 }

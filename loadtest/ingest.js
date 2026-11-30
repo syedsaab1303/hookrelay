@@ -8,6 +8,7 @@
 // slow server quietly lowers the load it is measured under ("coordinated omission").
 import http from 'k6/http';
 import exec from 'k6/execution';
+import { Counter } from 'k6/metrics';
 
 const RATE = Number(__ENV.RATE);
 const DURATION_S = Number(__ENV.DURATION_S);
@@ -29,6 +30,13 @@ export const options = {
   },
 };
 
+// Answers by status, so a failure can be explained afterwards (k6's own summary only has a rate).
+// k6 metrics must be created at start-up, so the expected statuses are listed here.
+const STATUSES = [202, 400, 401, 403, 413, 422, 429, 500, 502, 503, 504];
+const byStatus = Object.fromEntries(STATUSES.map((s) => [s, new Counter(`status_${s}`)]));
+const otherStatus = new Counter('status_other');
+const noAnswer = new Counter('status_none');
+
 const headers = {
   authorization: `Bearer ${__ENV.API_KEY}`,
   'content-type': 'application/json',
@@ -43,7 +51,9 @@ export default function () {
   // One event = one delivery: endpoint i subscribes to `load.i` only, so the work spreads over all
   // endpoints (and so over all Kafka partitions) instead of fanning out.
   const body = JSON.stringify({ type: `load.${n % ENDPOINTS}`, payload: { step: __ENV.STEP, n } });
-  http.post(`${__ENV.API_URL}/v1/events`, body, { headers, timeout: '10s' });
+  const res = http.post(`${__ENV.API_URL}/v1/events`, body, { headers, timeout: '10s' });
+  if (res.status === 0) noAnswer.add(1);
+  else (byStatus[res.status] ?? otherStatus).add(1);
 }
 
 // The summary goes to a file that run.ts reads; run.ts prints its own table.

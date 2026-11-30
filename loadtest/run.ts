@@ -20,6 +20,8 @@ import {
   ingestStatsOf,
   markdownTable,
   parseArgs,
+  powerSourceOf,
+  type PowerSource,
   type IngestStats,
   type StepResult,
 } from './src/report';
@@ -44,6 +46,21 @@ const write = (text: string) => process.stdout.write(`${text}\n`);
 async function docker(args: string[], timeoutMs = 600_000): Promise<string> {
   const { stdout } = await exec('docker', args, { cwd: REPO_ROOT, timeout: timeoutMs });
   return stdout.trim();
+}
+
+/** AC or battery right now (Windows only; a laptop on battery runs slower, see docs/PERF.md). */
+async function powerSource(): Promise<PowerSource> {
+  if (process.platform !== 'win32') return 'unknown';
+  try {
+    const { stdout } = await exec('powershell', [
+      '-NoProfile',
+      '-Command',
+      '(Get-CimInstance Win32_Battery | Select-Object -First 1).BatteryStatus',
+    ]);
+    return powerSourceOf(stdout);
+  } catch {
+    return powerSourceOf(null);
+  }
 }
 
 async function machine() {
@@ -123,9 +140,13 @@ async function main(): Promise<void> {
   const host = await machine();
   const git = async (args: string[]) => (await exec('git', args, { cwd: REPO_ROOT })).stdout.trim();
   const commit = `${await git(['rev-parse', '--short', 'HEAD'])}${(await git(['status', '--porcelain', '--untracked-files=no'])) ? ' (with uncommitted changes)' : ''}`;
+  const power: PowerSource[] = [await powerSource()];
   write(
-    `\n== load test ==\ncommit ${commit}\n${JSON.stringify(host, null, 2)}\n${JSON.stringify(options)}\n`,
+    `\n== load test ==\ncommit ${commit}\npower ${power[0]}\n` +
+      `${JSON.stringify(host, null, 2)}\n${JSON.stringify(options)}\n`,
   );
+  if (power[0] === 'battery')
+    write('WARNING: on battery. The CPU runs slower; plug in for comparable numbers.');
   const resultsDir = join(
     REPO_ROOT,
     'loadtest',
@@ -211,7 +232,8 @@ async function main(): Promise<void> {
       );
       log(
         `  ingest: ${ingest.requests} requests, ${ingest.ratePerS.toFixed(1)}/s, ${ingest.failed} failed, ` +
-          `${ingest.dropped} dropped, p50 ${ingest.p50Ms.toFixed(1)} ms, p99 ${ingest.p99Ms.toFixed(1)} ms`,
+          `${ingest.dropped} dropped, p50 ${ingest.p50Ms.toFixed(1)} ms, p99 ${ingest.p99Ms.toFixed(1)} ms, ` +
+          `statuses ${JSON.stringify(ingest.statuses)}`,
       );
 
       // Every delivery of this step must arrive before the next step starts, so steps do not mix.
@@ -239,10 +261,16 @@ async function main(): Promise<void> {
           `p99 ${delivery.p99S?.toFixed(2)} s, ${delivery.deliveredPerS?.toFixed(1)}/s, drain ${delivery.drainS?.toFixed(1)} s`,
       );
       rows.push({ targetRate: rate, ingest, delivery });
+      power.push(await powerSource());
     }
 
     const table = markdownTable(rows);
     write(`\nResults\n\n${table}\n`);
+    if (power.some((p) => p !== 'ac')) {
+      write(
+        `NOT COMPARABLE: power was ${power.join(', ')} (start, then after each step). Plug in and rerun.`,
+      );
+    }
     if (suspendedMs > 0) {
       write(
         `INVALID: the machine was suspended for ${(suspendedMs / 1000).toFixed(0)} s. Run it again.`,
@@ -255,6 +283,7 @@ async function main(): Promise<void> {
         {
           date: new Date().toISOString(),
           valid: suspendedMs === 0,
+          power,
           commit,
           host,
           options,
