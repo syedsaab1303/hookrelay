@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { asTenantId, breakerKey, query, TenantScope, type Pool, type Redis } from '@hookrelay/core';
 import type { EndpointSeed, Scenario } from './scenario';
 
@@ -218,6 +218,3 @@ async function seedEndpoint(
 function latest(group: { attempts: { minutes_ago: number }[] }): number {
   return Math.max(0, ...group.attempts.map((a) => a.minutes_ago));
 }
-
-/** A fresh id that exists nowhere, for "made-up id" checks. */
-export const unknownId = (): string => randomUUID();

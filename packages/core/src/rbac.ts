@@ -41,7 +41,3 @@ export function can(role: Role, capability: Capability): boolean {
 export function capabilitiesOf(role: Role): Capability[] {
   return (Object.keys(CAPABILITIES) as Capability[]).filter((capability) => can(role, capability));
 }
-
-export function isRole(value: string): value is Role {
-  return (ROLES as readonly string[]).includes(value);
-}

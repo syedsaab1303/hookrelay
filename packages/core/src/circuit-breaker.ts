@@ -28,13 +28,6 @@ export interface BreakerConfig {
   probeTimeoutMs: number;
 }
 
-export const DEFAULT_BREAKER_CONFIG: BreakerConfig = {
-  failureThreshold: 5,
-  cooldownMs: 30_000,
-  maxCooldownMs: 600_000,
-  probeTimeoutMs: 60_000,
-};
-
 /**
  * Times come back RELATIVE ("retry in N ms"), never as Redis timestamps: the Redis clock and the
  * worker's clock can differ (Docker VMs drift), and a relative wait is correct on any clock.

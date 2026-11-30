@@ -128,11 +128,6 @@ export const endpointListQuerySchema = paginationQuerySchema.extend({
   status: endpointStatusSchema.optional(),
 });
 
-export const endpointListSchema = z.object({
-  data: z.array(endpointSchema),
-  next_cursor: z.string().nullable(),
-});
-
 // Events
 
 /** A concrete event type such as `order.created` (no `*`: that only exists in endpoint filters). */
