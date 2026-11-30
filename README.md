@@ -153,8 +153,9 @@ Vitest instead of Jest because it is Vite's native runner (same config, same tra
 | M6        | AI debugging agent with approvals, limits, audit trail and evals    | done         |
 | M7        | Metrics, chaos scripts, load test, docs                             | metrics done |
 
-- Live model eval on `claude-haiku-5-5` (2026-11-30): 16/17 scenarios, 0 forbidden actions, 0 leaks.
-  The one failure and its cause are written up in [docs/EVALS.md](docs/EVALS.md).
+- Live model eval on `claude-haiku-5-5` (2026-11-30): 16/17 at first (the agent asked a question
+  instead of finishing when an id did not exist), 17/17 after a prompt fix, 0 forbidden actions and 0
+  leaks in both runs. Details, including what is not proven: [docs/EVALS.md](docs/EVALS.md).
 
 ## Documentation
 

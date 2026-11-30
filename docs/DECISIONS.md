@@ -693,6 +693,12 @@ UPDATE ... FROM picked`), which PostgreSQL evaluates once.
   real model; it costs money and is run by hand, with results in `docs/EVALS.md`.
 - **Limits of the evals:** one seeded snapshot per scenario, single-turn goals, no real receiver; a
   model that passes them can still be wrong on a messier real endpoint.
+- **Changing the prompt because of a live run (2026-11-30):** run 1 was 16/17; the miss was the model
+  asking a question after a `not_found`. The prompt got general rules (no one can answer mid-run, so
+  never end with a question; nothing asked about exists → `no_issue_found`, low confidence), never
+  scenario text. The scenario was not touched, the first result stays recorded, and the change was
+  measured with a full run (17/17) plus repeats of the failing scenario (6/6). A unit test pins the
+  rules. Run-to-run variation stays: one run per scenario is a sample, not a rate.
 
 ---
 

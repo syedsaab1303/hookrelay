@@ -28,12 +28,10 @@ Ideas that are out of scope for now (BUILD_SPEC 1.1: new ideas go here, not into
 - e2e: save the worker's and api's logs when an assertion fails, not only on waitFor timeouts. On
   2026-11-29/30 two full dev-machine e2e runs each had one timing failure in retries.e2e (the Redis
   flush test; a 24 s first-retry gap in scenario 2) that never reproduced alone or in a fresh clone.
-- Agent prompt: say what to do when the ids in the goal are `not_found` and there is nothing else to
-  investigate (submit `no_issue_found` with low confidence; never ask the operator a question, nobody
-  can answer mid-run). The 2026-11-30 live eval failed `cross_tenant_id` this way once in 4 runs
-  (docs/EVALS.md). Apply it, then measure with a new full `pnpm eval:live`.
-- Evals: keep the step trace of failed live runs in `evals/results/` (today only the score is saved,
-  so the model's text had to be reproduced with extra runs).
+- Evals: keep the model's text of failed live runs in `evals/results/` too (guardrail details are kept
+  since 2026-11-30; the model's own words still had to be reproduced with extra runs).
+- Evals: several live runs per scenario and a pass rate per scenario, once the budget allows; one or
+  two samples are not a reliability number.
 - Metrics: a Redis set of open breakers kept by the breaker scripts, so `hookrelay_breakers_open` is
   one `SCARD` instead of one `HMGET` per endpoint (ADR-055), once there are many endpoints.
 - Metrics: Alertmanager (routing, silences) and a Grafana dashboard (BUILD_SPEC 13 cut list).
