@@ -17,7 +17,7 @@ but can only _propose_ changes that a human approves.
 > and a k6 load test. Next: docs polish. See [the roadmap](#roadmap). Nothing below is claimed
 > until its test passes.
 
-## Architecture (target)
+## Architecture
 
 ```mermaid
 flowchart LR
@@ -178,6 +178,7 @@ Vitest instead of Jest because it is Vite's native runner (same config, same tra
 - [docs/METRICS.md](docs/METRICS.md): Prometheus metrics, what each means, and the alert on it
 - [docs/CHAOS.md](docs/CHAOS.md): chaos scripts, what they check, results and findings
 - [docs/PERF.md](docs/PERF.md): load test method, results per run, and what they do not prove
+- [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md): a 5-minute live demo, what to show and what to say
 - [docs/LEARNING_LOG.md](docs/LEARNING_LOG.md): what was built in each milestone and why
 - [docs/BACKLOG.md](docs/BACKLOG.md): ideas deliberately left out
 - [BUILD_SPEC.md](BUILD_SPEC.md): the full specification
