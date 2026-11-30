@@ -51,3 +51,5 @@ Ideas that are out of scope for now (BUILD_SPEC 1.1: new ideas go here, not into
   200/s; their status was not recorded then (it is now).
 - Load test: a soak run (an hour or more) for memory, table growth and vacuum; a step with slow and
   failing receivers (retries, breakers); fan-out to several endpoints per event.
+- Dependencies: drop the `glob` and `minimatch` overrides in `pnpm-workspace.yaml` once Jest
+  (`test-exclude`, `@jest/reporters`) and typescript-eslint depend on fixed versions themselves.
