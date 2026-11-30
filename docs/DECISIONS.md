@@ -825,6 +825,37 @@ direction`.
 - **Trade-offs:** manual, not in CI (a Kafka restart in CI would slow every build and affect the other
   jobs' stack); one run each is evidence, not a statistic.
 
+### ADR-058: Load test
+
+- **Context:** BUILD_SPEC 10.4 asks for a ramp on `POST /v1/events` while the mock receiver answers
+  in about 50 ms, with ingest numbers from the tool and end-to-end latency from the database. Only
+  numbers in docs/PERF.md may go on the resume. The owner's machine is a Windows laptop.
+- **Choices:**
+  1. **k6 2.4.0 from the `grafana/k6` Docker image** (the spec's first option), not autocannon:
+     nothing to install, and k6's arrival-rate executor is an open model. It starts N requests every
+     second whether or not earlier ones have answered; a closed-loop tool waits for each answer, so a
+     slow server quietly lowers its own load ("coordinated omission"). The cost: k6 reaches the API
+     through Docker's host gateway. That hop is measured on its own (`GET /healthz` at 50/s) and
+     reported next to the results.
+  2. **A stepped ramp:** one k6 run per step at a constant rate (25, 50, 100, 200, 400 events/s, 30 s
+     each). Between steps the runner waits until every delivery has arrived, so a backlog from one
+     step never shows up as latency of the next.
+  3. **The compiled apps** (`dist/`, plain `node`, built by `pnpm loadtest`), on a fresh database
+     `hookrelay_load`, with production defaults (outbox poll 500 ms, lease 60 s, pending grace 2 min).
+     Two exceptions, both stated in PERF.md: `LOG_LEVEL=warn` (the harness reads every log line of
+     its child processes on the same CPU) and a 10 s Kafka session timeout (only affects joining).
+  4. **One event, one delivery:** 24 endpoints, endpoint i subscribes to `load.i` only, and their rate
+     limit is raised to 1000/s. The test measures HookRelay, not the per-endpoint limiter (10/s by
+     default), and the work spreads over all Kafka partitions instead of multiplying by fan-out.
+  5. **End-to-end latency from PostgreSQL:** `delivered_at - events.created_at`, both on the database
+     clock (ADR-055 point 5), percentiles with `percentile_cont`.
+  6. **An unmeasured warm-up step** (cold TCP and database connections, cold code: the first smoke run
+     showed `/healthz` p95 98 ms right after start), the commit and machine in every result, and a
+     run during which the machine was suspended is marked invalid.
+- **Trade-offs:** k6, PostgreSQL, Kafka and Redis (in Docker) and the apps share one laptop's CPU, so
+  the numbers describe this machine, not a capacity plan. Waiting between steps hides how backlogs
+  interact, which a soak test would show (BACKLOG).
+
 ## Open questions for the owner
 
 - None blocking.

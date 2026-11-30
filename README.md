@@ -110,6 +110,7 @@ where another program can be listening (for example WSL's port relay), and conne
 | `pnpm chaos:kill-worker`     | chaos run: SIGKILL a worker mid-delivery, then check     |
 | `pnpm chaos:flush-redis`     | chaos run: delete Redis keys while retries wait          |
 | `pnpm chaos:restart-kafka`   | chaos run: restart the Kafka container under load        |
+| `pnpm loadtest`              | k6 load test on the compiled apps (Docker), see PERF.md  |
 | `pnpm --filter web test`     | dashboard tests (Vitest + React Testing Library)         |
 | `pnpm eval`                  | agent evals with scripted policies (harness, guardrails) |
 | `pnpm eval:live`             | agent evals with the real model (costs money, manual)    |
@@ -119,7 +120,8 @@ where another program can be listening (for example WSL's port relay), and conne
 | `pnpm init:env`              | create `.env`, or add variables missing from it          |
 | `pnpm seed`                  | new demo tenant with keys and endpoints                  |
 
-`loadtest` exists but exits with a message until M7.
+`pnpm loadtest` builds the apps and runs the k6 load test (Docker): results and how to read them in
+[docs/PERF.md](docs/PERF.md).
 
 ## Repository layout
 
