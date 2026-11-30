@@ -12,6 +12,7 @@ import {
   sendEvent,
   startStack,
   startWorker,
+  waitForGroupReady,
   stopStack,
   waitForDelivery,
   type Stack,
@@ -40,7 +41,9 @@ describe('e2e: rate limit, circuit breaker, SSRF', () => {
       startWorker(stack, 'e2e-protect-1', WORKER_ENV),
       startWorker(stack, 'e2e-protect-2', WORKER_ENV),
     ]);
-  }, 180_000);
+    // Messages left on deliveries.v1 by other runs (chaos scripts, aborted runs) are skipped first.
+    await waitForGroupReady(stack, 2, 240_000);
+  }, 420_000);
 
   afterAll(async () => {
     await stopStack(stack);

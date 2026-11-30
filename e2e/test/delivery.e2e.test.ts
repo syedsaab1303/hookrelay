@@ -10,6 +10,7 @@ import {
   sendEvent,
   startStack,
   startWorker,
+  waitForGroupReady,
   stopStack,
   waitForDelivery,
   type Stack,
@@ -26,7 +27,9 @@ describe('e2e: event to verified webhook', () => {
     stack = await startStack('delivery');
     // Retries far in the future: these tests look at first attempts only (retries: retries.e2e.test.ts).
     await startWorker(stack, 'e2e-worker-1', { RETRY_BASE_MS: '600000' });
-  }, 180_000);
+    // Messages left on deliveries.v1 by other runs (chaos scripts, aborted runs) are skipped first.
+    await waitForGroupReady(stack, 1, 240_000);
+  }, 420_000);
 
   afterAll(async () => {
     await stopStack(stack);

@@ -21,6 +21,7 @@ import {
   sendEvent,
   startStack,
   startWorker,
+  waitForGroupReady,
   stopStack,
   waitForDelivery,
   type Stack,
@@ -49,7 +50,9 @@ describe('e2e: retries, dead letters, replay, self-healing', () => {
   beforeAll(async () => {
     stack = await startStack('retries');
     await startWorker(stack, 'e2e-retry-worker', WORKER_ENV);
-  }, 180_000);
+    // Messages left on deliveries.v1 by other runs (chaos scripts, aborted runs) are skipped first.
+    await waitForGroupReady(stack, 1, 240_000);
+  }, 420_000);
 
   afterAll(async () => {
     await stopStack(stack);

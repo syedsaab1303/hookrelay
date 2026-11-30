@@ -10,6 +10,7 @@ import {
   sendEvent,
   startStack,
   startWorker,
+  waitForGroupReady,
   stopStack,
   waitForDelivery,
   type Stack,
@@ -45,6 +46,8 @@ describe('e2e: worker killed mid-delivery', () => {
     });
 
     const workerA = await startWorker(stack, 'e2e-worker-a', WORKER_ENV);
+    // Messages left on deliveries.v1 by other runs (chaos scripts, aborted runs) are skipped first.
+    await waitForGroupReady(stack, 1, 240_000);
     const eventId = await sendEvent(stack, tenant, 'order.created', { order_id: 'ord_crash' });
 
     // Worker A has sent the request; the receiver is still busy with it. Crash A now.
@@ -101,5 +104,5 @@ describe('e2e: worker killed mid-delivery', () => {
       deduplicated: true,
       response_status: 200,
     });
-  }, 180_000);
+  }, 420_000);
 });
