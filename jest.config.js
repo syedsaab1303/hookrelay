@@ -6,6 +6,7 @@
  *   pnpm test:integration  -> integration tests (*.int.test.ts): need `docker compose up -d --wait`
  *   pnpm test:e2e          -> end-to-end tests (e2e/test/*.e2e.test.ts): real api, worker and
  *                             mock-receiver processes; need the compose stack too
+ *   pnpm chaos:*           -> not Jest: manual scripts (e2e/chaos/run.ts), see docs/CHAOS.md
  *
  * TypeScript is compiled by SWC (fast, no type checking). Types are checked by `pnpm typecheck`.
  */
@@ -20,7 +21,9 @@ const ESM_ONLY_DEPS = ['cookie'];
 /** @type {import('jest').Config} */
 const shared = {
   testEnvironment: 'node',
-  roots: ['<rootDir>/apps', '<rootDir>/packages', '<rootDir>/evals'],
+  // e2e/ is here for the chaos helpers' unit and integration tests; its *.e2e.test.ts files run only
+  // in the e2e project below.
+  roots: ['<rootDir>/apps', '<rootDir>/packages', '<rootDir>/evals', '<rootDir>/e2e'],
   transform: {
     '^.+\\.ts$': [
       '@swc/jest',
@@ -54,7 +57,7 @@ module.exports = {
       ...shared,
       displayName: 'unit',
       testMatch: ['**/test/**/*.test.ts'],
-      testPathIgnorePatterns: ['/node_modules/', '\\.int\\.test\\.ts$'],
+      testPathIgnorePatterns: ['/node_modules/', '\\.int\\.test\\.ts$', '\\.e2e\\.test\\.ts$'],
     },
     {
       ...shared,

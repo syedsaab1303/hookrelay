@@ -19,12 +19,16 @@ import { freePort, runScript, startApp, waitFor, type AppProcess } from './proce
 
 /**
  * One end-to-end "stack": the real api and mock-receiver processes (and workers, started by the test)
- * on a FRESH database `hookrelay_e2e`, created and migrated for every test file. It uses the Postgres,
- * Kafka and Redis of the running compose stack (dev or test), but never the dev or test databases, so
- * the e2e worker cannot pick up (and send!) deliveries that other tests left behind.
+ * on a FRESH database `hookrelay_e2e` (`hookrelay_chaos` for the chaos scripts), created and migrated
+ * for every test file or chaos run. It uses the Postgres, Kafka and Redis of the running compose stack
+ * (dev or test), but never the dev or test databases, so its workers cannot pick up (and send!)
+ * deliveries that other tests left behind.
  */
 
-const E2E_DATABASE = 'hookrelay_e2e';
+export interface StackOptions {
+  /** 'e2e' (Jest e2e tests) or 'chaos' (chaos scripts): each kind has its own database and groups. */
+  kind?: 'e2e' | 'chaos';
+}
 
 export interface Stack {
   db: Pool;
@@ -52,22 +56,24 @@ function required(name: string): string {
   return value;
 }
 
-export async function startStack(label: string): Promise<Stack> {
+export async function startStack(label: string, options: StackOptions = {}): Promise<Stack> {
+  const kind = options.kind ?? 'e2e';
+  const database = `hookrelay_${kind}`;
   const baseUrl = new URL(required('DATABASE_URL'));
   const databaseUrl = new URL(baseUrl.href);
-  databaseUrl.pathname = `/${E2E_DATABASE}`;
+  databaseUrl.pathname = `/${database}`;
   const serverUrl = new URL(baseUrl.href);
   serverUrl.pathname = '/postgres';
 
-  // Fresh database for every test file.
+  // Fresh database for every test file (or chaos run).
   const admin = createPool(serverUrl.href, {
-    applicationName: 'hookrelay-e2e',
+    applicationName: `hookrelay-${kind}`,
     max: 1,
     onError: () => {},
   });
   try {
-    await query(admin, `DROP DATABASE IF EXISTS ${E2E_DATABASE} WITH (FORCE)`);
-    await query(admin, `CREATE DATABASE ${E2E_DATABASE}`);
+    await query(admin, `DROP DATABASE IF EXISTS ${database} WITH (FORCE)`);
+    await query(admin, `CREATE DATABASE ${database}`);
   } finally {
     await admin.end();
   }
@@ -83,7 +89,7 @@ export async function startStack(label: string): Promise<Stack> {
     SECRET_ENC_KEY: randomBytes(32).toString('base64'), // a throwaway key per run
     SSRF_DEV_ALLOW_HOSTS: '127.0.0.1',
     // Every run has its own Redis namespace: retry schedule, buckets and breakers never mix.
-    REDIS_KEY_PREFIX: `e2e-${label}-${Date.now()}:`,
+    REDIS_KEY_PREFIX: `${kind}-${label}-${Date.now()}:`,
   };
 
   const api = startApp('api', 'apps/api/src/index.ts', {
@@ -99,10 +105,10 @@ export async function startStack(label: string): Promise<Stack> {
   });
 
   const stack: Stack = {
-    db: createPool(databaseUrl.href, { applicationName: 'hookrelay-e2e', onError: () => {} }),
+    db: createPool(databaseUrl.href, { applicationName: `hookrelay-${kind}`, onError: () => {} }),
     apiUrl: `http://127.0.0.1:${apiPort}`,
     receiverUrl: `http://127.0.0.1:${receiverPort}`,
-    consumerGroup: `hookrelay-e2e-${label}`,
+    consumerGroup: `hookrelay-${kind}-${label}`,
     redis: createRedis(appEnv.REDIS_URL, { onError: () => {}, keyPrefix: appEnv.REDIS_KEY_PREFIX }),
     api,
     receiver,
@@ -144,6 +150,60 @@ async function waitForEmptyGroup(stack: Stack): Promise<void> {
       },
       { timeoutMs: 60_000, intervalMs: 1_000 },
     );
+  } finally {
+    await admin.disconnect();
+  }
+}
+
+/**
+ * Waits until the stack's group has `members` members, is stable (no rebalance in progress) and has
+ * read everything on deliveries.v1 (lag 0). Returns how many messages it was behind at first: old
+ * messages that an aborted earlier run left unread. They point at a dropped database, so the
+ * workers skip them, but thousands of them delay a run that starts before they are gone.
+ */
+export async function waitForGroupReady(
+  stack: Stack,
+  members: number,
+  timeoutMs = 300_000,
+): Promise<number> {
+  const admin = createKafka({
+    brokers: stack.appEnv['KAFKA_BROKERS']?.split(',') ?? [],
+    clientId: 'hookrelay-e2e-admin',
+    logger: createLogger({ service: 'e2e', level: 'silent' }),
+  }).admin();
+  await admin.connect();
+  const STABLE = 3; // ConsumerGroupStates.STABLE in the Confluent client
+  try {
+    const lag = async () => {
+      const [committed] = await admin.fetchOffsets({
+        groupId: stack.consumerGroup,
+        topics: [TOPICS.deliveries],
+      });
+      let behind = 0;
+      for (const p of await admin.fetchTopicOffsets(TOPICS.deliveries)) {
+        const offset = Number(
+          committed?.partitions.find((c) => c.partition === p.partition)?.offset,
+        );
+        // No committed offset yet: a new group starts at the oldest message (fromBeginning).
+        behind += Math.max(0, Number(p.high) - (offset >= 0 ? offset : Number(p.low)));
+      }
+      return behind;
+    };
+    const initial = await lag();
+    await waitFor(
+      `consumer group ${stack.consumerGroup}: ${members} members, stable, lag 0`,
+      async () => {
+        const { groups } = (await admin.describeGroups([stack.consumerGroup])) as {
+          groups: { members?: unknown[]; state?: number }[];
+        };
+        const group = groups[0];
+        return (
+          group?.state === STABLE && (group.members ?? []).length === members && (await lag()) === 0
+        );
+      },
+      { timeoutMs, intervalMs: 1_000, context: stack.logs },
+    );
+    return initial;
   } finally {
     await admin.disconnect();
   }
