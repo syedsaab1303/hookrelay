@@ -9,6 +9,7 @@ import {
   type Redis,
   type RetryPolicy,
 } from '@hookrelay/core';
+import { deferDelivery, parkDelivery } from '../src/delivery-store';
 import { claimDelivery } from '../src/lease';
 import { reconcileOnce, releaseParked, type ReconcilerDeps } from '../src/reconciler';
 import { runSchedulerOnce } from '../src/retry-scheduler';
@@ -203,6 +204,90 @@ describe('retry scheduler + reconciler', () => {
 
       expect(await releaseParked({ pool, batchSize: 100, tenantId: stillPaused.tenantId })).toBe(0);
       expect((await deliveryRow(pool, stillPaused.deliveryId)).status).toBe('parked');
+    });
+
+    // Found by `pnpm chaos:kill-worker` (M7): with 2,880 deliveries queued in Kafka, every pending row
+    // was re-enqueued every grace period while it simply waited its turn, 17,095 extra messages in two
+    // minutes. A row that waits in a backlog looks exactly like one whose message was lost, so each
+    // repeat now waits twice as long: grace, 2x, 4x ... up to 32x.
+    const requeueCount = async (deliveryId: string) => {
+      const [row] = await query<{ requeue_count: number }>(
+        pool,
+        `SELECT requeue_count FROM deliveries WHERE id = $1`,
+        [deliveryId],
+      );
+      return row?.requeue_count;
+    };
+    const setAge = (deliveryId: string, column: 'updated_at' | 'next_attempt_at', secs: number) =>
+      query(
+        pool,
+        `UPDATE deliveries SET ${column} = now() - make_interval(secs => $2) WHERE id = $1`,
+        [deliveryId, secs],
+      );
+
+    it('rule 3 backs off: a row still pending after a re-enqueue waits 2x the grace for the next one', async () => {
+      const f = await createFixture(pool); // pending, grace 120 s
+      await setAge(f.deliveryId, 'updated_at', 600);
+      expect(await reconcileOnce(reconcilerFor(f))).toMatchObject({ pending: 1 });
+      expect(await requeueCount(f.deliveryId)).toBe(1);
+
+      // Still pending 3 min later: older than the grace (2 min) but not than 2x (4 min). A backlog.
+      await setAge(f.deliveryId, 'updated_at', 180);
+      expect(await reconcileOnce(reconcilerFor(f))).toMatchObject({ pending: 0 });
+
+      await setAge(f.deliveryId, 'updated_at', 250);
+      expect(await reconcileOnce(reconcilerFor(f))).toMatchObject({ pending: 1 });
+      expect(await requeueCount(f.deliveryId)).toBe(2);
+      expect(await outboxFor(f.deliveryId)).toHaveLength(2);
+    });
+
+    it('rule 2 backs off the same way: an overdue retrying row is re-enqueued at 1x, 2x, 4x the grace', async () => {
+      const f = await createFixture(pool, { deliveryStatus: 'retrying' }); // grace 30 s
+      await setAge(f.deliveryId, 'next_attempt_at', 60);
+      expect(await reconcileOnce(reconcilerFor(f))).toMatchObject({ retrying: 1 });
+
+      await setAge(f.deliveryId, 'next_attempt_at', 45); // > 30 s, < 60 s
+      expect(await reconcileOnce(reconcilerFor(f))).toMatchObject({ retrying: 0 });
+      await setAge(f.deliveryId, 'next_attempt_at', 70);
+      expect(await reconcileOnce(reconcilerFor(f))).toMatchObject({ retrying: 1 });
+
+      await setAge(f.deliveryId, 'next_attempt_at', 100); // > 60 s, < 120 s
+      expect(await reconcileOnce(reconcilerFor(f))).toMatchObject({ retrying: 0 });
+      await setAge(f.deliveryId, 'next_attempt_at', 130);
+      expect(await reconcileOnce(reconcilerFor(f))).toMatchObject({ retrying: 1 });
+      expect(await requeueCount(f.deliveryId)).toBe(3);
+    });
+
+    it('the wait stops growing at 32x the grace, so a truly lost message is still repaired', async () => {
+      const f = await createFixture(pool);
+      await query(pool, `UPDATE deliveries SET requeue_count = 9 WHERE id = $1`, [f.deliveryId]);
+      await setAge(f.deliveryId, 'updated_at', 32 * 120 - 60); // just under 64 min
+      expect(await reconcileOnce(reconcilerFor(f))).toMatchObject({ pending: 0 });
+      await setAge(f.deliveryId, 'updated_at', 32 * 120 + 60);
+      expect(await reconcileOnce(reconcilerFor(f))).toMatchObject({ pending: 1 });
+    });
+
+    it('a worker taking the row (claim, deferral) starts the count again', async () => {
+      const claimed = await createFixture(pool);
+      const deferred = await createFixture(pool);
+      const parked = await createFixture(pool);
+      await query(pool, `UPDATE deliveries SET requeue_count = 3 WHERE id = ANY ($1::uuid[])`, [
+        [claimed.deliveryId, deferred.deliveryId, parked.deliveryId],
+      ]);
+
+      await claimDelivery(pool, { deliveryId: claimed.deliveryId, workerId: 'w', leaseMs: 60_000 });
+      await deferDelivery(
+        pool,
+        deferred.deliveryId,
+        deferred.tenantId,
+        Date.now() + 1_000,
+        'rate_limited',
+      );
+      await parkDelivery(pool, parked.deliveryId, parked.tenantId);
+
+      expect(await requeueCount(claimed.deliveryId)).toBe(0);
+      expect(await requeueCount(deferred.deliveryId)).toBe(0);
+      expect(await requeueCount(parked.deliveryId)).toBe(0);
     });
 
     it('two reconcilers at once never repair the same row twice (SKIP LOCKED)', async () => {

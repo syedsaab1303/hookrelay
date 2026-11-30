@@ -60,6 +60,7 @@ export async function claimDelivery(pool: Pool, input: ClaimInput): Promise<Clai
               attempt_count = attempt_count + 1,
               round_attempts = round_attempts + 1,
               defer_reason = NULL,  -- an attempt starts, so it is no longer "deferred"
+              requeue_count = 0,    -- its message arrived: the reconciler's backoff starts again
               updated_at = now()
         WHERE id = $1
           AND (status IN ('pending', 'retrying')

@@ -66,7 +66,7 @@ export async function parkDelivery(
 ): Promise<void> {
   await query(
     pool,
-    `UPDATE deliveries SET status = 'parked', updated_at = now()
+    `UPDATE deliveries SET status = 'parked', requeue_count = 0, updated_at = now()
       WHERE id = $1 AND tenant_id = $2 AND status IN ('pending', 'retrying')`,
     [deliveryId, tenantId],
   );
@@ -92,7 +92,7 @@ export async function deferDelivery(
     pool,
     `UPDATE deliveries
         SET status = 'retrying', next_attempt_at = to_timestamp($3::double precision / 1000),
-            defer_reason = $4, updated_at = now()
+            defer_reason = $4, requeue_count = 0, updated_at = now()
       WHERE id = $1 AND tenant_id = $2 AND status IN ('pending', 'retrying')
       RETURNING id`,
     [deliveryId, tenantId, dueAtMs, reason],

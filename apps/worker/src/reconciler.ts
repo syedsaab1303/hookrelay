@@ -23,6 +23,7 @@ import { startLoop, type Loop } from './retry-scheduler';
  *   2. retrying and overdue by more than a grace period (its Redis entry or Kafka message was lost):
  *      re-enqueue through the outbox, reason "reconcile"
  *   3. pending for longer than a grace period (its Kafka message was lost): re-enqueue
+ *      (2 and 3: a repeat for the same row waits 2x as long as the one before, see reenqueue)
  *   4. parked although its endpoint is active again: release (reason "release")
  *
  * Every SELECT uses FOR UPDATE SKIP LOCKED, so several workers can run it at once without doing the
@@ -127,20 +128,33 @@ async function reconcileExpiredLeases(
   return { total, dead };
 }
 
+/** Repeats for one row wait grace, 2x, 4x ... and at most 2^5 = 32x the grace (ADR-056). */
+export const MAX_REQUEUE_DOUBLINGS = 5;
+
 /**
  * Rules 2 and 3. The row's timestamp is moved to now in the same transaction, so the next run does
  * not enqueue it again while the message is still on its way.
+ *
+ * Each repeat for the same row waits twice as long (requeue_count, ADR-056). A row that only waits
+ * its turn in a long Kafka backlog looks exactly like one whose message was lost; re-enqueueing it
+ * every grace period added a copy per row per period and made the backlog longer still (17,095 extra
+ * messages in two minutes, found by `pnpm chaos:kill-worker`). The worker resets the count.
  */
 async function reenqueue(deps: ReconcilerDeps, status: 'retrying' | 'pending'): Promise<number> {
   const graceMs = status === 'retrying' ? deps.retryGraceMs : deps.pendingGraceMs;
+  const grace = `make_interval(secs => $2::double precision / 1000)`;
+  const wait = `make_interval(secs => $2::double precision / 1000 * power(2, least(d.requeue_count, ${MAX_REQUEUE_DOUBLINGS})))`;
   // retrying: overdue = next_attempt_at too far in the past (NULL counts: rows from before M3).
   // pending: stale = not touched for a while.
+  // The plain "< now() - grace" first: necessary anyway (2^n >= 1) and it can use the partial index.
   const condition =
     status === 'retrying'
-      ? `(d.next_attempt_at IS NULL OR d.next_attempt_at < now() - make_interval(secs => $2::double precision / 1000))`
-      : `d.updated_at < now() - make_interval(secs => $2::double precision / 1000)`;
+      ? `(d.next_attempt_at IS NULL OR (d.next_attempt_at < now() - ${grace} AND d.next_attempt_at < now() - ${wait}))`
+      : `d.updated_at < now() - ${grace} AND d.updated_at < now() - ${wait}`;
   const touch =
-    status === 'retrying' ? 'next_attempt_at = now(), updated_at = now()' : 'updated_at = now()';
+    status === 'retrying'
+      ? 'next_attempt_at = now(), updated_at = now(), requeue_count = requeue_count + 1'
+      : 'updated_at = now(), requeue_count = requeue_count + 1';
 
   return withTransaction(deps.pool, async (client) => {
     const rows = await query<{ id: string }>(
