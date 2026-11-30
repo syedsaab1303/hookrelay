@@ -99,7 +99,8 @@
 - Prompt injection: receiver text is wrapped, escaped and called data; proposals are limited to the
   endpoint under investigation (a bug the evals found). Payloads never go to the model.
 - Evidence check: a diagnosis may only cite ids that a tool really returned in this run.
-- Evals: 17 seeded scenarios; scripted mode in CI tests the harness, live mode measures a model (to do).
+- Evals: 17 seeded scenarios; scripted mode in CI tests the harness, live mode measures a model
+  (claude-haiku-5-5: 16/17, then 17/17 after a general prompt fix; docs/EVALS.md).
 
 ## M7: Hardening, observability, docs
 

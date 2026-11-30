@@ -179,6 +179,7 @@ Vitest instead of Jest because it is Vite's native runner (same config, same tra
 - [docs/CHAOS.md](docs/CHAOS.md): chaos scripts, what they check, results and findings
 - [docs/PERF.md](docs/PERF.md): load test method, results per run, and what they do not prove
 - [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md): a 5-minute live demo, what to show and what to say
+- [docs/CLAIMS.md](docs/CLAIMS.md): every resume claim and the test or run that proves it
 - [docs/LEARNING_LOG.md](docs/LEARNING_LOG.md): what was built in each milestone and why
 - [docs/BACKLOG.md](docs/BACKLOG.md): ideas deliberately left out
 - [BUILD_SPEC.md](BUILD_SPEC.md): the full specification

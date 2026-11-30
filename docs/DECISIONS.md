@@ -476,7 +476,8 @@ UPDATE ... FROM picked`), which PostgreSQL evaluates once.
 ### ADR-038: Redis down = fail open
 
 - If a breaker, rate-limit or schedule call to Redis fails, the worker delivers anyway, logs
-  `redis unavailable: failing open` and reports the component (`onFailOpen`, a metric in M7).
+  `redis unavailable: failing open` and reports the component (`onFailOpen`; since M7 the metric
+  `hookrelay_redis_fail_open_total` and the `HookRelayRedisFailOpen` alert).
 - **Why:** PostgreSQL decides what is delivered; Redis only protects and schedules. Failing closed
   would turn a Redis outage into a delivery outage for every customer. **Cost:** while Redis is down,
   endpoints are not rate-limited and dead endpoints are not shielded. Retries scheduled during the
