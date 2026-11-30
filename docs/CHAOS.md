@@ -64,6 +64,11 @@ The check itself is tested: `e2e/test/chaos.test.ts` (the verdict) and
 2026-11-30, code as in commit `16026f9` (worker with the fix from `a9c421a`). One Windows 11 laptop,
 Docker Desktop, one Kafka broker, everything on the same machine. One run of each.
 
+All three ran **on battery** (the Windows event log shows AC off from 11:51 to 13:40 local time; found
+later, during the load test). That slows the CPU down, so the timings below are slower than on AC
+power. The verdicts do not depend on speed: nothing lost, nothing sent twice. Since `1ba3f3b` the
+runner keeps Windows awake while it runs.
+
 | Run           | Fault                                                                   | Deliveries | Attempts                     | Kafka messages                            | Receiver              | Settled after the fault | Result   |
 | ------------- | ----------------------------------------------------------------------- | ---------- | ---------------------------- | ----------------------------------------- | --------------------- | ----------------------- | -------- |
 | kill-worker   | SIGKILL of worker A with 2 deliveries in flight                         | 300        | 300 success, 2 lease_expired | 616 (300 initial, 314 reconcile, 2 retry) | 302 requests, 300 ids | 53.1 s                  | **PASS** |

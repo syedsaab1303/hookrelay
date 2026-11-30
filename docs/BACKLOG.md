@@ -43,3 +43,11 @@ Ideas that are out of scope for now (BUILD_SPEC 1.1: new ideas go here, not into
   finding 4). Measure the Confluent client's fetch batch and rebalance behaviour, then tune it.
 - A Kafka topic per e2e or chaos run (a topic name in the worker config), so runs never have to skip
   each other's old messages.
+- Delivery throughput (docs/PERF.md): a worker's partitions advanced together (one shared message cache
+  in the Kafka client), so throughput depended on how endpoint keys spread over the workers (33 vs 63
+  per second). Try more partitions, `eachBatch` or per-partition queues, then measure again.
+- Ingest under overload: when the API's database pool (10 connections) is exhausted for 5 s, answer
+  `503` with `Retry-After` instead of `500`. Load test run 2 (on battery) had 68 failed requests at
+  200/s; their status was not recorded then (it is now).
+- Load test: a soak run (an hour or more) for memory, table growth and vacuum; a step with slow and
+  failing receivers (retries, breakers); fan-out to several endpoints per event.

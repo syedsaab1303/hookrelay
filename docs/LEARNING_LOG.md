@@ -114,3 +114,10 @@
   2,880 deliveries). Exponential backoff per row fixed it (ADR-056).
 - Test infrastructure matters: every consumer group reads the whole shared topic, so old messages from
   earlier runs delayed later runs. Wait for lag 0 before measuring anything.
+- Load test: k6 with an open-model (arrival-rate) executor, so a slow server cannot quietly lower its
+  own load. Ingest (one PostgreSQL transaction) handled 200 events/s at p99 7 ms; delivery was the
+  bottleneck at 30-63 per second, and which of the two depended on how endpoint keys spread over the
+  workers.
+- Measure the machine too: two runs were on battery and one was frozen by the laptop's standby. A
+  result needs the commit, the power source and a check that nothing was suspended, and one run is
+  not enough to quote.

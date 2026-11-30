@@ -852,6 +852,10 @@ direction`.
   6. **An unmeasured warm-up step** (cold TCP and database connections, cold code: the first smoke run
      showed `/healthz` p95 98 ms right after start), the commit and machine in every result, and a
      run during which the machine was suspended is marked invalid.
+  7. **Power is part of the result.** The first two runs turned out to be on battery (CPU slowed down:
+     ingest p99 137-284 ms instead of 9-10 ms) and a later one was frozen by Modern Standby on AC.
+     Each run now records AC or battery after every step, counts answers by HTTP status, and keeps
+     Windows awake (`SetThreadExecutionState`, no setting changed).
 - **Trade-offs:** k6, PostgreSQL, Kafka and Redis (in Docker) and the apps share one laptop's CPU, so
   the numbers describe this machine, not a capacity plan. Waiting between steps hides how backlogs
   interact, which a soak test would show (BACKLOG).

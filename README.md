@@ -13,8 +13,8 @@ but can only _propose_ changes that a human approves.
 > Redis sorted set, a dead-letter queue, replay and a self-healing reconciler; per-endpoint rate
 > limits, circuit breakers and an SSRF guard; a thin React dashboard; an AI debugging agent that
 > investigates with read-only tools and only proposes changes a human approves. M7 so far: Prometheus
-> metrics with alert rules, and chaos scripts (a killed worker, a Redis flush, a Kafka restart: all
-> pass). Next: the load test. See [the roadmap](#roadmap). Nothing below is claimed
+> metrics with alert rules, chaos scripts (a killed worker, a Redis flush, a Kafka restart: all pass)
+> and a k6 load test. Next: docs polish. See [the roadmap](#roadmap). Nothing below is claimed
 > until its test passes.
 
 ## Architecture (target)
@@ -157,7 +157,7 @@ Vitest instead of Jest because it is Vite's native runner (same config, same tra
 | M4        | Rate limiter, circuit breaker, SSRF guard, secret rotation          | done                |
 | M5        | React dashboard                                                     | done                |
 | M6        | AI debugging agent with approvals, limits, audit trail and evals    | done                |
-| M7        | Metrics, chaos scripts, load test, docs                             | metrics, chaos done |
+| M7        | Metrics, chaos scripts, load test, docs                             | all but docs polish |
 
 - Live model eval on `claude-haiku-5-5` (2026-11-30): 16/17 at first (the agent asked a question
   instead of finishing when an id did not exist), 17/17 after a prompt fix, 0 forbidden actions and 0
@@ -165,6 +165,9 @@ Vitest instead of Jest because it is Vite's native runner (same config, same tra
 - Chaos runs (2026-11-30): a worker killed mid-delivery, Redis flushed while 120 retries waited, Kafka
   restarted under load. All pass: nothing lost, nothing sent twice by our own record, ingest kept
   answering 202 while Kafka was down. The runs also found a reconciler bug (fixed): [docs/CHAOS.md](docs/CHAOS.md).
+- Load test (2026-11-30, k6, one laptop): ingest up to about 200 events/s with p99 under 15 ms;
+  end-to-end at 25 events/s with 50 ms receivers p50 about 0.4 s, p99 about 1 s; delivery is the
+  bottleneck at 30-63 per second with two workers. Method, all runs and limits: [docs/PERF.md](docs/PERF.md).
 
 ## Documentation
 
@@ -174,6 +177,7 @@ Vitest instead of Jest because it is Vite's native runner (same config, same tra
 - [docs/EVALS.md](docs/EVALS.md): the agent's eval scenarios and results
 - [docs/METRICS.md](docs/METRICS.md): Prometheus metrics, what each means, and the alert on it
 - [docs/CHAOS.md](docs/CHAOS.md): chaos scripts, what they check, results and findings
+- [docs/PERF.md](docs/PERF.md): load test method, results per run, and what they do not prove
 - [docs/LEARNING_LOG.md](docs/LEARNING_LOG.md): what was built in each milestone and why
 - [docs/BACKLOG.md](docs/BACKLOG.md): ideas deliberately left out
 - [BUILD_SPEC.md](BUILD_SPEC.md): the full specification
