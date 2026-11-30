@@ -19,15 +19,19 @@ import { freePort, runScript, startApp, waitFor, type AppProcess } from './proce
 
 /**
  * One end-to-end "stack": the real api and mock-receiver processes (and workers, started by the test)
- * on a FRESH database `hookrelay_e2e` (`hookrelay_chaos` for the chaos scripts), created and migrated
- * for every test file or chaos run. It uses the Postgres, Kafka and Redis of the running compose stack
+ * on a FRESH database `hookrelay_e2e` (`hookrelay_chaos` for the chaos scripts, `hookrelay_load` for
+ * the load test), created and migrated for every test file or run. It uses the Postgres, Kafka and Redis of the running compose stack
  * (dev or test), but never the dev or test databases, so its workers cannot pick up (and send!)
  * deliveries that other tests left behind.
  */
 
 export interface StackOptions {
-  /** 'e2e' (Jest e2e tests) or 'chaos' (chaos scripts): each kind has its own database and groups. */
-  kind?: 'e2e' | 'chaos';
+  /** e2e tests, chaos scripts or the load test: each kind has its own database and groups. */
+  kind?: 'e2e' | 'chaos' | 'load';
+  /** Run the compiled apps (`dist/`, needs `pnpm build`) instead of the TypeScript source. */
+  built?: boolean;
+  /** LOG_LEVEL of api and workers (default info). */
+  logLevel?: string;
 }
 
 export interface Stack {
@@ -44,6 +48,8 @@ export interface Stack {
   api: AppProcess;
   receiver: AppProcess;
   workers: AppProcess[];
+  /** The apps run from `dist/`. */
+  built: boolean;
   /** Environment shared by api and workers. */
   appEnv: Record<string, string>;
   /** Last log lines of every process, for timeout messages. */
@@ -82,7 +88,7 @@ export async function startStack(label: string, options: StackOptions = {}): Pro
   const [apiPort, receiverPort] = [await freePort(), await freePort()];
   const appEnv = {
     NODE_ENV: 'test',
-    LOG_LEVEL: 'info',
+    LOG_LEVEL: options.logLevel ?? 'info',
     DATABASE_URL: databaseUrl.href,
     REDIS_URL: required('REDIS_URL'),
     KAFKA_BROKERS: required('KAFKA_BROKERS'),
@@ -92,17 +98,24 @@ export async function startStack(label: string, options: StackOptions = {}): Pro
     REDIS_KEY_PREFIX: `${kind}-${label}-${Date.now()}:`,
   };
 
-  const api = startApp('api', 'apps/api/src/index.ts', {
-    ...appEnv,
-    API_HOST: '127.0.0.1',
-    API_PORT: String(apiPort),
-    API_METRICS_PORT: '0', // any free port: never clashes with a `pnpm dev` api
-  });
-  const receiver = startApp('receiver', 'apps/mock-receiver/src/index.ts', {
-    LOG_LEVEL: 'warn',
-    RECEIVER_HOST: '127.0.0.1',
-    RECEIVER_PORT: String(receiverPort),
-  });
+  const built = options.built ?? false;
+  const api = startApp(
+    'api',
+    'apps/api/src/index.ts',
+    {
+      ...appEnv,
+      API_HOST: '127.0.0.1',
+      API_PORT: String(apiPort),
+      API_METRICS_PORT: '0', // any free port: never clashes with a `pnpm dev` api
+    },
+    { built },
+  );
+  const receiver = startApp(
+    'receiver',
+    'apps/mock-receiver/src/index.ts',
+    { LOG_LEVEL: 'warn', RECEIVER_HOST: '127.0.0.1', RECEIVER_PORT: String(receiverPort) },
+    { built },
+  );
 
   const stack: Stack = {
     db: createPool(databaseUrl.href, { applicationName: `hookrelay-${kind}`, onError: () => {} }),
@@ -113,6 +126,7 @@ export async function startStack(label: string, options: StackOptions = {}): Pro
     api,
     receiver,
     workers: [],
+    built,
     appEnv,
     logs: () => [api, receiver, ...stack.workers].map((p) => p.tail(25)).join('\n'),
   };
@@ -209,23 +223,35 @@ export async function waitForGroupReady(
   }
 }
 
-/** Starts a worker in the stack's consumer group and waits until it is running. */
+/**
+ * Starts a worker in the stack's consumer group and waits until it is running. Above LOG_LEVEL info
+ * (the load test) the "worker started" line is never printed: then the caller waits for the group
+ * instead (waitForGroupReady), which proves more anyway.
+ */
 export async function startWorker(
   stack: Stack,
   workerId: string,
   env: Record<string, string> = {},
 ): Promise<AppProcess> {
-  const worker = startApp(workerId, 'apps/worker/src/index.ts', {
-    ...stack.appEnv,
-    WORKER_ID: workerId,
-    WORKER_METRICS_PORT: '0', // several workers run at once
-    KAFKA_CONSUMER_GROUP: stack.consumerGroup,
-    KAFKA_SESSION_TIMEOUT_MS: '10000',
-    OUTBOX_POLL_MS: '100',
-    ...env,
-  });
+  const worker = startApp(
+    workerId,
+    'apps/worker/src/index.ts',
+    {
+      ...stack.appEnv,
+      WORKER_ID: workerId,
+      WORKER_METRICS_PORT: '0', // several workers run at once
+      KAFKA_CONSUMER_GROUP: stack.consumerGroup,
+      KAFKA_SESSION_TIMEOUT_MS: '10000',
+      OUTBOX_POLL_MS: '100',
+      ...env,
+    },
+    { built: stack.built },
+  );
   stack.workers.push(worker);
-  await worker.waitForLine(/worker started/, 60_000);
+  const level = env['LOG_LEVEL'] ?? stack.appEnv['LOG_LEVEL'] ?? 'info';
+  if (['trace', 'debug', 'info'].includes(level)) {
+    await worker.waitForLine(/worker started/, 60_000);
+  }
   return worker;
 }
 

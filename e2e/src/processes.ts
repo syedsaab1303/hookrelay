@@ -86,13 +86,25 @@ export class AppProcess {
   }
 }
 
-/** Starts `entry` (a TypeScript file, relative to the repo root) with the given extra environment. */
-export function startApp(name: string, entry: string, env: Record<string, string>): AppProcess {
-  const child = spawn(
-    process.execPath,
-    ['--conditions=@hookrelay/source', '--import', 'tsx', join(REPO_ROOT, entry)],
-    { cwd: REPO_ROOT, env: { ...process.env, ...env }, stdio: ['ignore', 'pipe', 'pipe'] },
-  );
+/**
+ * Starts `entry` (a TypeScript file, relative to the repo root) with the given extra environment.
+ * `built`: run its compiled twin instead (apps/x/src/index.ts -> apps/x/dist/index.js, plain node,
+ * packages resolved to their dist too): what production runs, for the load test.
+ */
+export function startApp(
+  name: string,
+  entry: string,
+  env: Record<string, string>,
+  options: { built?: boolean } = {},
+): AppProcess {
+  const args = options.built
+    ? [join(REPO_ROOT, entry.replace('/src/', '/dist/').replace(/\.ts$/, '.js'))]
+    : ['--conditions=@hookrelay/source', '--import', 'tsx', join(REPO_ROOT, entry)];
+  const child = spawn(process.execPath, args, {
+    cwd: REPO_ROOT,
+    env: { ...process.env, ...env },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
   return new AppProcess(name, child);
 }
 

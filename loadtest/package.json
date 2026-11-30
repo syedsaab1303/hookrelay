@@ -1,0 +1,15 @@
+{
+  "name": "@hookrelay/loadtest",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Load test (BUILD_SPEC 10.4): k6 in Docker against the built api and workers; results in docs/PERF.md.",
+  "license": "MIT",
+  "type": "commonjs",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@hookrelay/core": "workspace:*",
+    "@hookrelay/e2e": "workspace:*"
+  }
+}

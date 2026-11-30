@@ -22,8 +22,14 @@ const ESM_ONLY_DEPS = ['cookie'];
 const shared = {
   testEnvironment: 'node',
   // e2e/ is here for the chaos helpers' unit and integration tests; its *.e2e.test.ts files run only
-  // in the e2e project below.
-  roots: ['<rootDir>/apps', '<rootDir>/packages', '<rootDir>/evals', '<rootDir>/e2e'],
+  // in the e2e project below. loadtest/ has the load test's report helpers.
+  roots: [
+    '<rootDir>/apps',
+    '<rootDir>/packages',
+    '<rootDir>/evals',
+    '<rootDir>/e2e',
+    '<rootDir>/loadtest',
+  ],
   transform: {
     '^.+\\.ts$': [
       '@swc/jest',

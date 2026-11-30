@@ -82,6 +82,11 @@ export default defineConfig(
     files: ['scripts/**'],
     rules: { 'no-console': 'off' },
   },
+  // The k6 script runs inside k6 (not Node): k6's own globals and modules.
+  {
+    files: ['loadtest/ingest.js'],
+    languageOptions: { globals: { __ENV: 'readonly', __VU: 'readonly', __ITER: 'readonly' } },
+  },
 
   // Must stay last: turns off style rules that Prettier owns.
   prettier,

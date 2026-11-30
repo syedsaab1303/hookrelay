@@ -3,6 +3,7 @@ packages:
   - packages/*
   - e2e
   - evals
+  - loadtest
   - web
 
 # pnpm 11+ blocks dependency install scripts unless they are allowed here.

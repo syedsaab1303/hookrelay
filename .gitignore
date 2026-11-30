@@ -21,3 +21,6 @@ pnpm-debug.log*
 
 # Eval run outputs (summaries go to docs/EVALS.md)
 evals/results/
+
+# Load test outputs (summaries go to docs/PERF.md)
+loadtest/results/

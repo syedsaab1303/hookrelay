@@ -28,7 +28,7 @@
     "seed": "pnpm --filter @hookrelay/api seed",
     "eval": "node scripts/migrate.mjs up --test && tsx --conditions=@hookrelay/source evals/run.ts",
     "eval:live": "node scripts/migrate.mjs up --test && tsx --conditions=@hookrelay/source evals/run.ts --live",
-    "loadtest": "node scripts/not-yet.mjs loadtest M7"
+    "loadtest": "pnpm --filter \"./packages/*\" --filter \"./apps/*\" build && tsx --conditions=@hookrelay/source loadtest/run.ts"
   },
   "devDependencies": {
     "@eslint-community/eslint-plugin-eslint-comments": "4.8.1",
