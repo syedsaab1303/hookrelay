@@ -773,6 +773,58 @@ direction`.
   (one `SCARD`); several Prometheus servers or many workers → let one leader report the queue gauges,
   or move them to a small exporter; OpenTelemetry when the company already runs it.
 
+### ADR-056: The reconciler backs off on rows it already re-enqueued
+
+- **Context:** found by `pnpm chaos:kill-worker` (docs/CHAOS.md, bug #26). Rules 2 and 3 of the
+  reconciler (BUILD_SPEC 5.9) re-enqueue a row that is overdue or pending for longer than a grace
+  period, assuming its Redis entry or Kafka message was lost. A row that simply waits its turn in a
+  long Kafka queue looks exactly the same. With 2,880 deliveries queued, the reconciler wrote 17,095
+  copies in two minutes: one per waiting row per grace period, each one making the queue longer.
+  Harmless for correctness (the status and lease checks skip every copy), not for load.
+- **Choices:**
+  1. A column `deliveries.requeue_count`: how many times the reconciler re-enqueued the row since a
+     worker last took it. A repeat waits `grace * 2^requeue_count`, at most 32x the grace (64 min
+     with the default 2 min pending grace, 16 min with the 30 s retry grace).
+  2. The **first** repair is unchanged (after one grace period), so recovery from a Redis flush or a
+     really lost message is as fast as before. Only repeats slow down: a row that waits T seconds
+     gets about log2(T / grace) copies instead of T / grace.
+  3. The worker resets the count when it claims, defers or parks the row: its message arrived, so the
+     next problem starts from scratch.
+  4. The plain `< now() - grace` comparison stays in the query next to the backoff one, so the scan
+     can still use the partial index.
+- **Alternatives:** (a) skip rule 3 while the consumer group lags: precise for this case, but couples
+  the reconciler to the Kafka admin API, and one stuck partition would stop repairs on every other
+  one (kept in BACKLOG as a later refinement); (b) back off by age (`updated_at - created_at`) without
+  a column: wrong for replayed or released rows, whose `created_at` can be days old; (c) a longer
+  grace: only moves the threshold, the multiplication stays.
+- **Trade-offs:** a message that is lost after several re-enqueues waits longer for the next repair
+  (at most 32x the grace); one more column written on claim. Measured on the same scenario: 455 copies
+  before, 314 after; the gain grows with the backlog.
+
+### ADR-057: Chaos scripts
+
+- **Context:** BUILD_SPEC 10.3 asks for `make chaos-*` targets that print what should happen and check
+  that every delivery ends `delivered` or `dead` with no duplicates in `delivery_attempts`. The owner
+  works in cmd and PowerShell, where `make` does not exist.
+- **Choices:**
+  1. **Node scripts behind `pnpm chaos:*`** (`e2e/chaos/run.ts`), reusing the e2e helpers that run the
+     apps as real child processes. The spec allows "Makefile or scripts/".
+  2. **Self-contained runs:** a fresh `hookrelay_chaos` database, the run's own Redis prefix and
+     consumer group. "Flush Redis" deletes the run's keys only: identical for the apps, safe for any
+     other data on the same Redis. Only `restart-kafka` touches shared infrastructure, and says so.
+  3. **The verdict comes from the database**, not from logs: lost events or deliveries, unfinished
+     deliveries, two successes in one round, attempt rows not numbered 1..attempt_count, attempts
+     left `in_flight`, and the receiver's distinct 2xx ids against `delivered` rows. Receiver
+     duplicates are allowed (at-least-once). The verdict and the SQL have their own tests.
+  4. **Clean starting point:** wait until the consumer group is stable with lag 0 before sending, so
+     a rebalance or messages left by earlier runs are not measured as recovery time (bug #27).
+  5. **Short timings** (lease 5 s, reconciler every 1 s, pending grace 15 s, session timeout 10 s) so
+     a run takes a minute; the code paths are the production ones.
+  6. **A suspended machine invalidates the run** (a heartbeat notices gaps over 10 s): the first run
+     was frozen for 16 minutes by the laptop's Modern Standby.
+- **Trade-offs:** manual, not in CI (a Kafka restart in CI would slow every build and affect the other
+  jobs' stack); one run each is evidence, not a statistic.
+
 ## Open questions for the owner
 
 - None blocking.

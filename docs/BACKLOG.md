@@ -28,6 +28,8 @@ Ideas that are out of scope for now (BUILD_SPEC 1.1: new ideas go here, not into
 - e2e: save the worker's and api's logs when an assertion fails, not only on waitFor timeouts. On
   2026-11-29/30 two full dev-machine e2e runs each had one timing failure in retries.e2e (the Redis
   flush test; a 24 s first-retry gap in scenario 2) that never reproduced alone or in a fresh clone.
+  Probable cause found on 2026-11-30 (not proven): old messages on the shared topic that the suite's
+  group had to skip first (docs/CHAOS.md finding 2); the suites now wait for lag 0.
 - Evals: keep the model's text of failed live runs in `evals/results/` too (guardrail details are kept
   since 2026-11-30; the model's own words still had to be reproduced with extra runs).
 - Evals: several live runs per scenario and a pass rate per scenario, once the budget allows; one or
@@ -35,3 +37,9 @@ Ideas that are out of scope for now (BUILD_SPEC 1.1: new ideas go here, not into
 - Metrics: a Redis set of open breakers kept by the breaker scripts, so `hookrelay_breakers_open` is
   one `SCARD` instead of one `HMGET` per endpoint (ADR-055), once there are many endpoints.
 - Metrics: Alertmanager (routing, silences) and a Grafana dashboard (BUILD_SPEC 13 cut list).
+- Reconciler: skip rule 3 (stale pending) for partitions whose consumer group lag shows the message is
+  still queued. Even with the backoff (ADR-056) kill-worker made 314 copies for 300 deliveries.
+- Worker: after a crash, takeover took about 36 s instead of the 10 s session timeout (docs/CHAOS.md
+  finding 4). Measure the Confluent client's fetch batch and rebalance behaviour, then tune it.
+- A Kafka topic per e2e or chaos run (a topic name in the worker config), so runs never have to skip
+  each other's old messages.

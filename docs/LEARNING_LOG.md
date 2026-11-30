@@ -100,3 +100,17 @@
   endpoint under investigation (a bug the evals found). Payloads never go to the model.
 - Evidence check: a diagnosis may only cite ids that a tool really returned in this run.
 - Evals: 17 seeded scenarios; scripted mode in CI tests the harness, live mode measures a model (to do).
+
+## M7: Hardening, observability, docs
+
+- Metrics: counters, gauges and histograms in Prometheus, with bounded labels only (no tenant or
+  endpoint ids: one series per id would explode). Queue sizes are measured when Prometheus scrapes.
+  Known label values start at 0, or `rate()` misses the first increase (a bug found live).
+- Chaos scripts: break one thing on purpose (kill a worker, flush Redis, restart Kafka) and check the
+  promises in the database afterwards: nothing lost, at most one success per delivery and round, no
+  attempt left open. The receiver may still see a webhook-id twice; that is at-least-once delivery.
+- The first chaos run found a real problem: the reconciler cannot tell a lost Kafka message from one
+  still waiting in a long queue, so it re-enqueued waiting rows every grace period (17,095 copies for
+  2,880 deliveries). Exponential backoff per row fixed it (ADR-056).
+- Test infrastructure matters: every consumer group reads the whole shared topic, so old messages from
+  earlier runs delayed later runs. Wait for lag 0 before measuring anything.

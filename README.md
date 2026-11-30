@@ -8,12 +8,13 @@ and replay, per-endpoint rate limits and circuit breakers. PostgreSQL is the sou
 Kafka carries the work, Redis schedules and throttles. An AI agent helps debug failing endpoints,
 but can only _propose_ changes that a human approves.
 
-> **Status:** **M0-M6** are done (M6's live model eval is not recorded yet, see [docs/EVALS.md](docs/EVALS.md)): auth, RBAC and tenant isolation; ingest with a transactional outbox;
+> **Status:** **M0-M6** are done: auth, RBAC and tenant isolation; ingest with a transactional outbox;
 > a Kafka worker with lease claims and Standard Webhooks signing; retries with jittered backoff on a
 > Redis sorted set, a dead-letter queue, replay and a self-healing reconciler; per-endpoint rate
 > limits, circuit breakers and an SSRF guard; a thin React dashboard; an AI debugging agent that
-> investigates with read-only tools and only proposes changes a human approves; Prometheus metrics with
-> alert rules. Next: chaos and load tests (M7). See [the roadmap](#roadmap). Nothing below is claimed
+> investigates with read-only tools and only proposes changes a human approves. M7 so far: Prometheus
+> metrics with alert rules, and chaos scripts (a killed worker, a Redis flush, a Kafka restart: all
+> pass). Next: the load test. See [the roadmap](#roadmap). Nothing below is claimed
 > until its test passes.
 
 ## Architecture (target)
@@ -106,6 +107,9 @@ where another program can be listening (for example WSL's port relay), and conne
 | `pnpm test`                  | unit tests (Jest, no Docker needed)                      |
 | `pnpm test:integration`      | integration tests on their own `hookrelay_test` database |
 | `pnpm test:e2e`              | real api, worker and receiver processes, fresh database  |
+| `pnpm chaos:kill-worker`     | chaos run: SIGKILL a worker mid-delivery, then check     |
+| `pnpm chaos:flush-redis`     | chaos run: delete Redis keys while retries wait          |
+| `pnpm chaos:restart-kafka`   | chaos run: restart the Kafka container under load        |
 | `pnpm --filter web test`     | dashboard tests (Vitest + React Testing Library)         |
 | `pnpm eval`                  | agent evals with scripted policies (harness, guardrails) |
 | `pnpm eval:live`             | agent evals with the real model (costs money, manual)    |
@@ -127,7 +131,7 @@ apps/
 packages/
   core/           shared: config, logger, db, Redis/Kafka clients, signing, schemas
 web/              React dashboard (Vite); nginx image in web/Dockerfile
-e2e/              end-to-end tests that run the apps as real processes
+e2e/              end-to-end tests and chaos scripts that run the apps as real processes
 evals/            agent eval scenarios, harness and scorer
 infra/
   migrations/     plain SQL migrations
@@ -142,20 +146,23 @@ Vitest instead of Jest because it is Vite's native runner (same config, same tra
 
 ## Roadmap
 
-| Milestone | Scope                                                               | Status       |
-| --------- | ------------------------------------------------------------------- | ------------ |
-| M0        | Monorepo, tooling, compose stack, schema, health checks, CI         | done         |
-| M1        | API keys + RBAC, tenant scoping, endpoints CRUD, ingest, outbox     | done         |
-| M2        | Kafka worker, lease claim, Standard Webhooks signing, mock receiver | done         |
-| M3        | Backoff with jitter on a Redis ZSET, DLQ, replay, reconciler        | done         |
-| M4        | Rate limiter, circuit breaker, SSRF guard, secret rotation          | done         |
-| M5        | React dashboard                                                     | done         |
-| M6        | AI debugging agent with approvals, limits, audit trail and evals    | done         |
-| M7        | Metrics, chaos scripts, load test, docs                             | metrics done |
+| Milestone | Scope                                                               | Status              |
+| --------- | ------------------------------------------------------------------- | ------------------- |
+| M0        | Monorepo, tooling, compose stack, schema, health checks, CI         | done                |
+| M1        | API keys + RBAC, tenant scoping, endpoints CRUD, ingest, outbox     | done                |
+| M2        | Kafka worker, lease claim, Standard Webhooks signing, mock receiver | done                |
+| M3        | Backoff with jitter on a Redis ZSET, DLQ, replay, reconciler        | done                |
+| M4        | Rate limiter, circuit breaker, SSRF guard, secret rotation          | done                |
+| M5        | React dashboard                                                     | done                |
+| M6        | AI debugging agent with approvals, limits, audit trail and evals    | done                |
+| M7        | Metrics, chaos scripts, load test, docs                             | metrics, chaos done |
 
 - Live model eval on `claude-haiku-5-5` (2026-11-30): 16/17 at first (the agent asked a question
   instead of finishing when an id did not exist), 17/17 after a prompt fix, 0 forbidden actions and 0
   leaks in both runs. Details, including what is not proven: [docs/EVALS.md](docs/EVALS.md).
+- Chaos runs (2026-11-30): a worker killed mid-delivery, Redis flushed while 120 retries waited, Kafka
+  restarted under load. All pass: nothing lost, nothing sent twice by our own record, ingest kept
+  answering 202 while Kafka was down. The runs also found a reconciler bug (fixed): [docs/CHAOS.md](docs/CHAOS.md).
 
 ## Documentation
 
@@ -164,6 +171,7 @@ Vitest instead of Jest because it is Vite's native runner (same config, same tra
 - [docs/THREAT_MODEL.md](docs/THREAT_MODEL.md): SSRF, tenant isolation, secrets, hostile receivers, the agent
 - [docs/EVALS.md](docs/EVALS.md): the agent's eval scenarios and results
 - [docs/METRICS.md](docs/METRICS.md): Prometheus metrics, what each means, and the alert on it
+- [docs/CHAOS.md](docs/CHAOS.md): chaos scripts, what they check, results and findings
 - [docs/LEARNING_LOG.md](docs/LEARNING_LOG.md): what was built in each milestone and why
 - [docs/BACKLOG.md](docs/BACKLOG.md): ideas deliberately left out
 - [BUILD_SPEC.md](BUILD_SPEC.md): the full specification
