@@ -16,3 +16,11 @@ allowBuilds:
 
 # Supply-chain guard: do not resolve package versions published less than 7 days ago.
 minimumReleaseAge: 10080
+
+# Security fixes in dev-only dependencies (2026-11-30; `pnpm audit --prod` was already clean).
+# glob <=14.0.1 (GHSA-3g3m-2fjr-6pw4) and minimatch <11.0.1 (GHSA-g3hv-75wg-m249) came in through Jest
+# (test-exclude, @jest/reporters) and typescript-eslint. The patched versions keep the API those
+# packages call (glob, glob.sync, globSync, minimatch). Remove once they depend on fixed versions.
+overrides:
+  'glob@>=9.0.0 <14.0.2': 14.0.6
+  'minimatch@>=7.0.0 <11.0.1': 11.0.9
