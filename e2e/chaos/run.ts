@@ -8,7 +8,7 @@ import {
   statusLine,
   waitUntilSettled,
 } from '../src/chaos';
-import { REPO_ROOT } from '../src/processes';
+import { keepAwake, REPO_ROOT } from '../src/processes';
 import { configureHook, createEndpoint, createTenant, startStack, stopStack } from '../src/stack';
 import { SCENARIOS, type ChaosContext } from './scenarios';
 
@@ -41,6 +41,8 @@ async function main(): Promise<number> {
   for (const line of scenario.expect) write(`  - ${line}`);
   write('');
 
+  // A screen timeout puts the laptop into Modern Standby even on AC: keep it awake while we run.
+  const releaseAwake = keepAwake();
   const started = Date.now();
   const log = (line: string) =>
     write(`[${((Date.now() - started) / 1000).toFixed(1).padStart(6)}s] ${line}`);
@@ -148,6 +150,7 @@ async function main(): Promise<number> {
     return 1;
   } finally {
     await stopStack(stack);
+    releaseAwake();
   }
 }
 

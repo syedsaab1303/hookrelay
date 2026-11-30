@@ -4,7 +4,7 @@ import { cpus, totalmem, version as osVersion } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { query } from '@hookrelay/core';
-import { REPO_ROOT, waitFor } from '@hookrelay/e2e/src/processes';
+import { keepAwake, REPO_ROOT, waitFor } from '@hookrelay/e2e/src/processes';
 import {
   configureHook,
   createEndpoint,
@@ -117,6 +117,8 @@ async function main(): Promise<void> {
       throw new Error(`apps/${app}/dist is missing: run pnpm build first (pnpm loadtest does it)`);
     }
   }
+  // A screen timeout puts the laptop into Modern Standby even on AC (two runs spoiled on 2026-11-30).
+  const releaseAwake = keepAwake();
   const started = Date.now();
   const log = (line: string) =>
     write(`[${((Date.now() - started) / 1000).toFixed(1).padStart(6)}s] ${line}`);
@@ -299,6 +301,7 @@ async function main(): Promise<void> {
     write(`saved: ${file}`);
   } finally {
     await stopStack(stack);
+    releaseAwake();
   }
 }
 

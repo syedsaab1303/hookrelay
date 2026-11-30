@@ -162,3 +162,29 @@ export async function waitFor<T>(
   const reason = lastError instanceof Error ? ` (last error: ${lastError.message})` : '';
   throw new Error(`Timed out waiting for ${what}${reason}\n${options.context?.() ?? ''}`);
 }
+
+/**
+ * Keeps Windows awake (system and display) until the returned function is called or this process
+ * exits, like a video player does: SetThreadExecutionState in a small PowerShell child. It changes no
+ * setting; the request ends with the child. On 2026-11-30 two runs were spoiled by Modern Standby, which
+ * also starts on AC power when the screen times out. Closing the lid still sleeps. Not Windows: no-op.
+ */
+export function keepAwake(): () => void {
+  if (process.platform !== 'win32') return () => {};
+  // ES_CONTINUOUS (0x80000000) | ES_SYSTEM_REQUIRED (0x1) | ES_DISPLAY_REQUIRED (0x2). The request
+  // belongs to the calling thread, so the script stays alive until it is killed.
+  const script = [
+    'Add-Type -Name Power -Namespace HookRelay -MemberDefinition \'[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint flags);\'',
+    '[HookRelay.Power]::SetThreadExecutionState([uint32]"0x80000003") | Out-Null',
+    'while ($true) { Start-Sleep -Seconds 60 }',
+  ].join('; ');
+  const child = spawn('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], {
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  running.add(child);
+  child.once('exit', () => running.delete(child));
+  return () => {
+    child.kill();
+  };
+}
