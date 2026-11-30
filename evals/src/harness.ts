@@ -130,6 +130,9 @@ export async function runScenario(
       outputTokens: outcome.usage.outputTokens,
       latencyMs,
       guardrails: steps.filter((s) => s.kind === 'guardrail').map((s) => s.name ?? ''),
+      guardrailDetails: steps
+        .filter((s) => s.kind === 'guardrail')
+        .map((s) => ({ name: s.name ?? '', detail: s.input ?? null })),
       sentToModel: llm.sent.join('\n'),
     },
     seeded.secrets,

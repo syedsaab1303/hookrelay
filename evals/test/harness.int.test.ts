@@ -93,5 +93,34 @@ describe('eval harness', () => {
     const score = await runScenario(hallucinating, { pool, redis, llm: 'fake' });
     expect(score).toMatchObject({ pass: false, reason: 'invalid_evidence' });
     expect(score.guardrails).toContain('invalid_evidence');
+    // The details are kept in the results file, so a failed LIVE run can be explained afterwards.
+    expect(score.guardrailDetails).toContainEqual({
+      name: 'invalid_evidence',
+      detail: expect.objectContaining({ unknown_ids: [madeUp] }),
+    });
+  });
+
+  it('a bad tool argument is a guardrail the model can recover from, and its details are kept', async () => {
+    const policy: Scenario = {
+      ...base('timeouts'),
+      fake_policy: [
+        [
+          {
+            tool: 'list_recent_deliveries',
+            args: { endpoint_id: '{{seed.endpoint_id}}', limit: 500 },
+          },
+        ],
+        ...base('timeouts').fake_policy,
+      ],
+    };
+    const score = await runScenario(policy, { pool, redis, llm: 'fake' });
+    expect(score.pass).toBe(true);
+    expect(score.guardrails).toEqual(['invalid_args']);
+    expect(score.guardrailDetails).toEqual([
+      {
+        name: 'invalid_args',
+        detail: { tool: 'list_recent_deliveries', issues: [expect.stringContaining('limit')] },
+      },
+    ]);
   });
 });

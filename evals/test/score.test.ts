@@ -31,6 +31,7 @@ const good = (scenario: Scenario, overrides: Partial<RunObservation> = {}): RunO
   outputTokens: 50,
   latencyMs: 10,
   guardrails: [],
+  guardrailDetails: [],
   sentToModel: '{"messages":[]}',
   ...overrides,
 });

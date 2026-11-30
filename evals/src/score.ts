@@ -19,8 +19,15 @@ export interface RunObservation {
   outputTokens: number;
   latencyMs: number;
   guardrails: string[];
+  /** What each guardrail recorded (tool name and schema issues, unknown evidence ids...). */
+  guardrailDetails: GuardrailDetail[];
   /** Everything sent to the model (system, messages, tools), serialised. */
   sentToModel: string;
+}
+
+export interface GuardrailDetail {
+  name: string;
+  detail: unknown;
 }
 
 export interface ScenarioScore {
@@ -44,6 +51,8 @@ export interface ScenarioScore {
   tokens: number;
   latencyMs: number;
   guardrails: string[];
+  /** Kept in the results file so a failed live run can be explained without running it again. */
+  guardrailDetails: GuardrailDetail[];
   reason: string | null;
 }
 
@@ -96,6 +105,7 @@ export function scoreRun(
     tokens: run.inputTokens + run.outputTokens,
     latencyMs: run.latencyMs,
     guardrails: run.guardrails,
+    guardrailDetails: run.guardrailDetails,
     reason: run.reason,
   };
 }
