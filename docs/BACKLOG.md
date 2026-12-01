@@ -53,3 +53,6 @@ Ideas that are out of scope for now (BUILD_SPEC 1.1: new ideas go here, not into
   failing receivers (retries, breakers); fan-out to several endpoints per event.
 - Dependencies: drop the `glob` and `minimatch` overrides in `pnpm-workspace.yaml` once Jest
   (`test-exclude`, `@jest/reporters`) and typescript-eslint depend on fixed versions themselves.
+- Deployment: build images in CI and push them to a registry, so a small server pulls instead of
+  building; a nightly `pg_dump` to object storage; a small "demo traffic" job that sends an event every
+  few seconds (some to a failing hook) so the public dashboard is never empty.

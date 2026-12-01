@@ -861,6 +861,37 @@ direction`.
   the numbers describe this machine, not a capacity plan. Waiting between steps hides how backlogs
   interact, which a soak test would show (BACKLOG).
 
+### ADR-059: A public demo on one server
+
+- **Context:** BUILD_SPEC 1.1 lists cloud deployment as a non-goal. On 2026-11-30 the owner asked for
+  a live link anyway (resume, LinkedIn) and chose Oracle Cloud's Always Free tier. Free platform tiers
+  do not fit this system: the worker polls every half second, so services that sleep when idle (Render
+  free, Neon) or count commands (Upstash Redis free: 500,000 a month; the retry scheduler alone makes
+  about 5 million) run out, and Render's background workers are not free at all.
+- **Choices:**
+  1. **One Ubuntu VM, Docker Compose** (`docker-compose.prod.yml`): the same services as in
+     development, on Oracle's Always Free ARM shape (2 OCPUs, 12 GB). Any Ubuntu VM works the same.
+  2. **One backend image** (root `Dockerfile`) for the api, the worker and the mock receiver: a build
+     stage compiles everything (and runs the migrations as a one-shot service), the runtime stage holds
+     production dependencies and `dist/` only, runs as the `node` user, and builds for x86-64 and
+     ARM64 (the Kafka client ships prebuilt binaries for both). CI builds it on every push.
+  3. **Caddy is the only public service** (80/443), with Let's Encrypt certificates it renews itself.
+     The mock receiver's control page (no login) and Prometheus listen on the server's 127.0.0.1 for
+     SSH tunnels; the data stores publish no port.
+  4. **Kafka and Redis without volumes**: PostgreSQL is the source of truth and the reconciler rebuilds
+     lost messages and schedules (ADR-056, docs/CHAOS.md). PostgreSQL and Caddy's certificates persist.
+  5. **Secrets are generated on the server** (`init-env.sh`, `openssl rand`), kept in `.env.prod`
+     (mode 600, ignored by git) and never overwritten, because the encryption key decrypts stored
+     signing secrets.
+  6. **The AI agent is off** on the public demo: a viewer key may start runs. Logs are capped per
+     service. The SSRF guard stays on, with only the internal `mock-receiver` host allowed.
+  7. Images are **built on the server** from the public repository: no registry to run or pay for.
+- **Trade-offs:** one server is a single point of failure, deploys restart services (no zero-downtime),
+  backups are a manual `pg_dump`, and a free tier can be reclaimed. Building on a small ARM server is
+  slower than pulling images.
+- **Differently when:** real traffic: managed PostgreSQL with backups, a multi-broker Kafka, images
+  built by CI into a registry and rolled out without downtime, alerts routed to a pager, more workers.
+
 ## Open questions for the owner
 
 - None blocking.

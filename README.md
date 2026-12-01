@@ -123,6 +123,13 @@ where another program can be listening (for example WSL's port relay), and conne
 `pnpm loadtest` builds the apps and runs the k6 load test (Docker): results and how to read them in
 [docs/PERF.md](docs/PERF.md).
 
+## Deployment
+
+A public demo runs the whole stack on one server with Docker Compose, behind Caddy (HTTPS): one
+backend image for the api, worker and mock receiver (`Dockerfile`, x86-64 and ARM64),
+`docker-compose.prod.yml`, and three scripts in `scripts/deploy/`. Only ports 80 and 443 are public.
+Step by step, including a free Oracle Cloud server: [docs/DEPLOY.md](docs/DEPLOY.md).
+
 ## Repository layout
 
 ```
@@ -135,10 +142,14 @@ packages/
 web/              React dashboard (Vite); nginx image in web/Dockerfile
 e2e/              end-to-end tests and chaos scripts that run the apps as real processes
 evals/            agent eval scenarios, harness and scorer
+loadtest/         k6 load test (stepped ramp) and its report
 infra/
   migrations/     plain SQL migrations
   kafka/          topic init script
-  prometheus/     scrape config
+  prometheus/     scrape configs and alert rules
+  caddy/          HTTPS reverse proxy of the production stack
+scripts/deploy/   server setup, secrets and compose wrapper for docker-compose.prod.yml
+Dockerfile        backend image (api, worker, mock receiver)
 docs/             decisions, learning log, interview notes, backlog
 ```
 
@@ -180,6 +191,7 @@ Vitest instead of Jest because it is Vite's native runner (same config, same tra
 - [docs/PERF.md](docs/PERF.md): load test method, results per run, and what they do not prove
 - [docs/DEMO_SCRIPT.md](docs/DEMO_SCRIPT.md): a 5-minute live demo, what to show and what to say
 - [docs/CLAIMS.md](docs/CLAIMS.md): every resume claim and the test or run that proves it
+- [docs/DEPLOY.md](docs/DEPLOY.md): a public demo on one server (Docker Compose, Caddy, HTTPS)
 - [docs/LEARNING_LOG.md](docs/LEARNING_LOG.md): what was built in each milestone and why
 - [docs/BACKLOG.md](docs/BACKLOG.md): ideas deliberately left out
 - [BUILD_SPEC.md](BUILD_SPEC.md): the full specification
