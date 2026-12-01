@@ -3,10 +3,11 @@ dist/
 coverage/
 *.tsbuildinfo
 
-# Local environment. Only .env.example is committed.
+# Local environment. Only the .example files are committed.
 .env
 .env.*
 !.env.example
+!.env.prod.example
 
 # Editors and OS
 .vscode/*

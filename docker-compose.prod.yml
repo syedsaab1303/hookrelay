@@ -1,0 +1,244 @@
+# HookRelay on ONE server (docs/DEPLOY.md, ADR-059): every service in Docker, only Caddy faces the
+# internet (ports 80 and 443, HTTPS certificates managed by Caddy).
+#
+#   scripts/deploy/init-env.sh <domain>     once: writes .env.prod with fresh secrets (never committed)
+#   scripts/deploy/prod.sh up -d --build    start or update everything
+#   scripts/deploy/prod.sh run --rm api node apps/api/dist/cli/seed.js    demo tenant and keys
+#
+# Not public, reachable only from the server itself (an SSH tunnel, see DEPLOY.md): the mock
+# receiver's control page (it has no login) and Prometheus. PostgreSQL, Redis and Kafka publish no
+# port at all. Kafka and Redis keep no volume on purpose: PostgreSQL is the source of truth and the
+# reconciler rebuilds lost messages and schedules from it (ADR-056, docs/CHAOS.md).
+
+name: hookrelay-prod
+
+x-logging: &logging
+  logging:
+    driver: json-file
+    options:
+      max-size: 10m
+      max-file: '3'
+
+# api, worker and mock-receiver run the same image. Only `api` builds it (three parallel builds of
+# one tag collide); the other two use it as built and never try to pull it.
+x-app: &app
+  image: hookrelay-app:local
+  pull_policy: never
+  restart: unless-stopped
+  <<: *logging
+
+x-app-env: &app-env
+  NODE_ENV: production
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  DATABASE_URL: postgres://hookrelay:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.prod}@postgres:5432/hookrelay
+  REDIS_URL: redis://redis:6379
+  KAFKA_BROKERS: kafka:9092
+  SECRET_ENC_KEY: ${SECRET_ENC_KEY:?set SECRET_ENC_KEY in .env.prod}
+  # Only the in-network mock receiver may be reached over http and a private address.
+  SSRF_DEV_ALLOW_HOSTS: mock-receiver
+  # Metrics listen on the Docker network for Prometheus; no metrics port is published.
+  METRICS_HOST: 0.0.0.0
+
+services:
+  postgres:
+    image: postgres:18.7-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: hookrelay
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env.prod}
+      POSTGRES_DB: hookrelay
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U hookrelay -d hookrelay']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 10s
+    <<: *logging
+
+  redis:
+    image: redis:8.10.3-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    <<: *logging
+
+  kafka:
+    image: apache/kafka:4.3.2
+    restart: unless-stopped
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      CLUSTER_ID: hrProdKRaftCluster01AA
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_LISTENERS: INTERNAL://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
+    healthcheck:
+      test:
+        [
+          'CMD-SHELL',
+          '/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1',
+        ]
+      interval: 10s
+      timeout: 10s
+      retries: 12
+      start_period: 30s
+    <<: *logging
+
+  # One-shot jobs: create the topics; apply the SQL migrations (the build stage has node-pg-migrate).
+  kafka-init:
+    image: apache/kafka:4.3.2
+    depends_on:
+      kafka:
+        condition: service_healthy
+    entrypoint: ['/bin/bash', '/init-topics.sh']
+    environment:
+      BOOTSTRAP_SERVER: kafka:9092
+    volumes:
+      - ./infra/kafka/init-topics.sh:/init-topics.sh:ro
+    restart: 'no'
+
+  migrate:
+    build:
+      context: .
+      target: build
+    image: hookrelay-migrate:local
+    command: ['node', 'scripts/migrate.mjs', 'up']
+    environment:
+      DATABASE_URL: postgres://hookrelay:${POSTGRES_PASSWORD}@postgres:5432/hookrelay
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: 'no'
+
+  api:
+    <<: *app
+    build:
+      context: .
+      target: runtime
+    pull_policy: build
+    command: ['node', 'apps/api/dist/index.js']
+    environment:
+      <<: *app-env
+      API_HOST: 0.0.0.0
+      API_PORT: 3000
+      API_METRICS_PORT: 9464
+      # The AI agent is off unless a key is set here (anyone with a viewer key could spend it).
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      # Used by the seed command (`run --rm api node apps/api/dist/cli/seed.js`).
+      SEED_RECEIVER_URL: http://mock-receiver:4000
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+      kafka:
+        condition: service_healthy
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:3000/healthz').then((r) => process.exit(r.ok ? 0 : 1), () => process.exit(1))",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+
+  worker:
+    <<: *app
+    command: ['node', 'apps/worker/dist/index.js']
+    environment:
+      <<: *app-env
+      WORKER_METRICS_PORT: 9465
+      # Production defaults; for a livelier public demo see .env.prod.example (demo profile).
+      RETRY_BASE_MS: ${RETRY_BASE_MS:-5000}
+      RETRY_CAP_MS: ${RETRY_CAP_MS:-3600000}
+      RETRY_MAX_ATTEMPTS: ${RETRY_MAX_ATTEMPTS:-8}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      kafka-init:
+        condition: service_completed_successfully
+      redis:
+        condition: service_healthy
+
+  mock-receiver:
+    <<: *app
+    command: ['node', 'apps/mock-receiver/dist/index.js']
+    environment:
+      NODE_ENV: production
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      RECEIVER_HOST: 0.0.0.0
+      RECEIVER_PORT: 4000
+    # Its control page has no login: reachable from the server only (SSH tunnel), never public.
+    ports:
+      - '127.0.0.1:${RECEIVER_LOCAL_PORT:-4000}:4000'
+
+  web:
+    build:
+      context: .
+      dockerfile: web/Dockerfile
+    image: hookrelay-web:local
+    restart: unless-stopped
+    environment:
+      API_UPSTREAM: http://api:3000
+    depends_on:
+      - api
+    <<: *logging
+
+  caddy:
+    image: caddy:2.10.2-alpine
+    restart: unless-stopped
+    environment:
+      # A domain name (HTTPS, Let's Encrypt), or ":80" for plain HTTP when testing locally.
+      SITE_ADDRESS: ${SITE_ADDRESS:?set SITE_ADDRESS in .env.prod}
+    ports:
+      - '${HTTP_PORT:-80}:80'
+      - '${HTTPS_PORT:-443}:443'
+    volumes:
+      - ./infra/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+    <<: *logging
+
+  prometheus:
+    image: prom/prometheus:v3.15.1
+    restart: unless-stopped
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./infra/prometheus/prometheus.prod.yml:/etc/prometheus/prometheus.yml:ro
+      - ./infra/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    # From the server only (SSH tunnel).
+    ports:
+      - '127.0.0.1:${PROMETHEUS_LOCAL_PORT:-9090}:9090'
+    <<: *logging
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:
+  prometheus_data:

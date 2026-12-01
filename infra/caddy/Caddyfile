@@ -1,0 +1,16 @@
+# The only public entry point of the production stack (docker-compose.prod.yml).
+# SITE_ADDRESS is a domain (for example hookrelay-demo.duckdns.org): Caddy gets and renews a Let's
+# Encrypt certificate by itself and redirects http to https. ":80" serves plain HTTP (local tests).
+{$SITE_ADDRESS} {
+	encode zstd gzip
+
+	# The dashboard's nginx serves the app and proxies /v1 to the API (one origin, no CORS).
+	reverse_proxy web:80
+
+	header {
+		# The dashboard sets its own Content-Security-Policy; these cover every response.
+		X-Content-Type-Options nosniff
+		Referrer-Policy no-referrer
+		-Server
+	}
+}

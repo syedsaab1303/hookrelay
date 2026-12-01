@@ -50,10 +50,11 @@ jobs:
         run: pnpm audit --prod
         continue-on-error: true
 
-  # The dashboard's container image (nginx serving the Vite build), exactly as compose builds it.
+  # The container images, exactly as compose builds them: the dashboard (nginx serving the Vite
+  # build) and the backend image of docker-compose.prod.yml (api, worker, mock receiver).
   web-image:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
       - name: Build the web image
@@ -66,6 +67,15 @@ jobs:
           curl -fs http://127.0.0.1:8080/deliveries/some-id | grep -q '<div id="root">'
           # Nothing listens upstream in this job, so the proxy answers 502: proof that /v1 is proxied.
           test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/v1/me)" = 502
+      - name: Build the backend image (api, worker, mock receiver)
+        run: docker build -t hookrelay-app:ci .
+      - name: Every module of the image resolves (the worker stops at the config check)
+        run: |
+          out="$(docker run --rm hookrelay-app:ci node apps/worker/dist/index.js 2>&1 || true)"
+          echo "$out"
+          echo "$out" | grep -q 'Invalid configuration'
+      - name: The production compose file is valid
+        run: SITE_ADDRESS=:80 POSTGRES_PASSWORD=x SECRET_ENC_KEY=x docker compose -f docker-compose.prod.yml config -q
 
   # Real PostgreSQL, Redis and Kafka from docker-compose.test.yml: integration and e2e tests.
   integration:
