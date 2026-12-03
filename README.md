@@ -12,10 +12,24 @@ but can only _propose_ changes that a human approves.
 > a Kafka worker with lease claims and Standard Webhooks signing; retries with jittered backoff on a
 > Redis sorted set, a dead-letter queue, replay and a self-healing reconciler; per-endpoint rate
 > limits, circuit breakers and an SSRF guard; a thin React dashboard; an AI debugging agent that
-> investigates with read-only tools and only proposes changes a human approves. M7 so far: Prometheus
-> metrics with alert rules, chaos scripts (a killed worker, a Redis flush, a Kafka restart: all pass)
-> and a k6 load test. Next: docs polish. See [the roadmap](#roadmap). Nothing below is claimed
-> until its test passes.
+> investigates with read-only tools and only proposes changes a human approves. M7: Prometheus
+> metrics with alert rules, chaos scripts (a killed worker, a Redis flush, a Kafka restart: all
+> pass), a k6 load test and a [live demo](#live-demo) on AWS. Left: docs polish. See
+> [the roadmap](#roadmap). Nothing below is claimed until its test passes.
+
+## Live demo
+
+**https://hookrelay-demo.duckdns.org**: the whole stack on one AWS EC2 server, with Docker Compose
+behind Caddy (HTTPS). Sign in with the read-only **viewer** key:
+
+```
+hr_live__WkBAbEpOS7bxHPyBnjfQxXBEgVYO55D8B-8vWMlSFE
+```
+
+A viewer sees the endpoints, events, deliveries with their attempt timeline and the dead letters.
+Every change (replay, pause, API keys) answers 403, and the AI agent is off on this server. It runs
+on free-tier credits, so it may be stopped at times; everything also runs locally
+([Quickstart](#quickstart)). How it is deployed: [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## Architecture
 
@@ -125,10 +139,10 @@ where another program can be listening (for example WSL's port relay), and conne
 
 ## Deployment
 
-A public demo runs the whole stack on one server with Docker Compose, behind Caddy (HTTPS): one
-backend image for the api, worker and mock receiver (`Dockerfile`, x86-64 and ARM64),
-`docker-compose.prod.yml`, and three scripts in `scripts/deploy/`. Only ports 80 and 443 are public.
-Step by step, on AWS EC2 (Free plan credits) or Oracle Cloud: [docs/DEPLOY.md](docs/DEPLOY.md).
+The [live demo](#live-demo) runs the whole stack on one AWS EC2 server with Docker Compose, behind
+Caddy (HTTPS): one backend image for the api, worker and mock receiver (`Dockerfile`, x86-64 and
+ARM64), `docker-compose.prod.yml`, and three scripts in `scripts/deploy/`. Only ports 80 and 443 are
+public. Step by step, on AWS EC2 (Free plan credits) or Oracle Cloud: [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## Repository layout
 
@@ -168,7 +182,7 @@ Vitest instead of Jest because it is Vite's native runner (same config, same tra
 | M4        | Rate limiter, circuit breaker, SSRF guard, secret rotation          | done                |
 | M5        | React dashboard                                                     | done                |
 | M6        | AI debugging agent with approvals, limits, audit trail and evals    | done                |
-| M7        | Metrics, chaos scripts, load test, docs                             | all but docs polish |
+| M7        | Metrics, chaos scripts, load test, live demo, docs                  | all but docs polish |
 
 - Live model eval on `claude-haiku-5-5` (2026-11-30): 16/17 at first (the agent asked a question
   instead of finishing when an id did not exist), 17/17 after a prompt fix, 0 forbidden actions and 0
