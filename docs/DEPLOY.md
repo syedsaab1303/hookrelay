@@ -27,50 +27,83 @@ Files: `Dockerfile` (one image for api, worker and mock receiver), `web/Dockerfi
 `SITE_ADDRESS=:80`: build, migrations, seed, an event delivered through Caddy with signatures
 verified, a viewer key refused with 403, Prometheus scraping api and worker, only Caddy's ports
 public, data kept across `down`/`up`. The image also builds for ARM64 and the Kafka client loads
-there. Not yet tested: a real server, and HTTPS with a real domain.
+there. On 2026-12-04, `setup-server.sh` ran twice in fresh Ubuntu 24.04 containers, once like an AWS
+image (no firewall rules, 4 GB) and once like an Oracle image (a REJECT rule, 12 GB). Not yet
+tested: a real server, and HTTPS with a real domain.
 
-## 1. The server: Oracle Cloud Always Free (about 1-2 hours, mostly waiting)
+## 1. The server: AWS EC2 on the Free plan (about 1 hour)
 
 Any Ubuntu 24.04 machine with 2 CPUs and 4 GB RAM or more works; the stack needs about 2-3 GB.
-Oracle's Always Free Ampere A1 allowance (2 OCPUs, 12 GB in 2026) costs nothing.
+Section 1b covers Oracle Cloud, whose Always Free ARM server costs nothing but is often out of
+capacity.
 
-1. **Account:** oracle.com/cloud/free → Start for free. Pick the **home region** carefully, it cannot
-   be changed (from India: India West (Mumbai) or India South (Hyderabad)). Card verification is a
-   small temporary charge. Sign-ups are sometimes refused; then any other Ubuntu VM works the same.
-2. **Recommended:** upgrade the account to Pay As You Go (Billing → Upgrade) so idle Always Free
-   instances are not reclaimed, and add a budget alert (Billing → Budgets). Staying inside the Always
-   Free limits still costs nothing.
-3. **SSH key** (on your computer, cmd or PowerShell):
-   `ssh-keygen -t ed25519 -f "C:\Users\<you>\.ssh\oracle_hookrelay"`
-   The file without `.pub` is your private key: never share it.
-4. **Instance:** Compute → Instances → Create instance. Image **Canonical Ubuntu 24.04**, shape
-   **VM.Standard.A1.Flex** with **2 OCPUs and 12 GB** ("Always Free-eligible"), a new VCN with a
-   **public subnet** and **a public IPv4 address**, and upload `oracle_hookrelay.pub`. "Out of
-   capacity" happens often: try another availability domain or later. Note the public IP.
-5. **Ports:** the instance's subnet → Security List → Add Ingress Rules: source `0.0.0.0/0`, TCP,
-   port **80**; again for **443**. (Port 22 is open already.)
+**What it costs (checked 2026-12-04, aws.amazon.com/free).** An AWS account opened since July 2025
+starts on the **Free plan**: USD 100 in credits, and up to USD 100 more for five small activities
+(USD 20 each; two of them, a cost budget and launching an EC2 instance, are steps below). The plan
+ends after 6 months or when the credits are used up, whichever comes first; then the account closes
+unless you upgrade it to the Paid plan (AWS keeps the data for 90 days). **On the Free plan your
+card is never charged.** The free-tier types with 4 GB or more are **c7i-flex.large** (2 vCPUs,
+4 GB) and m7i-flex.large (2 vCPUs, 8 GB). Both use up credits at the normal hourly price:
+c7i-flex.large in Mumbai is about USD 0.085 an hour, about USD 67 a month with the public IPv4
+address (USD 0.005 an hour) and a 20 GB disk. Running day and night, the credits last about 6
+weeks (USD 100) to 3 months (USD 200). The launch page shows the current price.
+
+1. **Account:** aws.amazon.com/free → Create a free account. When asked, choose the **Free plan**
+   (the Paid plan can charge the card). Then the account menu (top right) → Security credentials →
+   assign an **MFA** device to the root user.
+2. **Region:** top right, **Asia Pacific (Mumbai) ap-south-1** (or the region nearest to your
+   visitors). Every step below happens in this region.
+3. **Budget first:** Billing and Cost Management → Budgets → Create budget → Customize → Cost
+   budget, monthly, fixed **USD 70**. Exclude **credits** from the budget (charge type filter), so it
+   follows what the server uses, not what you pay (USD 0 on the Free plan). Email alerts at 50%,
+   80% and 100% of the actual cost.
+4. **SSH key** (on your computer, cmd or PowerShell; an existing ED25519 key works too):
+   `ssh-keygen -t ed25519 -f "C:\Users\<you>\.ssh\hookrelay"`
+   The file without `.pub` is your private key: never share it. EC2 → Key pairs → Actions →
+   **Import key pair** → name `hookrelay` → choose the `.pub` file.
+5. **Instance:** EC2 → Launch instance. Name `hookrelay`; image **Ubuntu Server 24.04 LTS**,
+   **64-bit (x86)**; type **c7i-flex.large** ("Free tier eligible"); key pair `hookrelay`. Network
+   settings: auto-assign public IP **enabled**, a new security group with **SSH from My IP**,
+   **HTTPS from the internet** and **HTTP from the internet**. Storage **20 GiB gp3**. Launch, then
+   note the instance's **Public IPv4 address**.
 6. **Domain:** for a free one, duckdns.org → sign in → create a subdomain (for example
    `hookrelay-demo`) → put the server's public IP → update. Check with
    `nslookup hookrelay-demo.duckdns.org`. Any domain with an A record to the IP works.
 
+The public IP stays the same across reboots but **changes when the instance is stopped and
+started**: then update the DuckDNS record. A stopped instance uses no instance hours, but its disk
+still counts.
+
+### 1b. Oracle Cloud Always Free instead (no cost, if it has capacity)
+
+Oracle's Always Free Ampere A1 allowance (2 OCPUs, 12 GB in 2026) costs nothing, but creating it
+often fails with "Out of capacity" for days (2026-12: Mumbai). Account at oracle.com/cloud/free (the
+home region cannot be changed later); upgrade to Pay As You Go so idle instances are not reclaimed.
+Create a VCN with the VCN Wizard ("Create VCN with Internet Connectivity") and add ingress rules for
+TCP 80 and 443 from `0.0.0.0/0` to its default security list. Then Compute → Instances → Create
+instance: **Canonical Ubuntu 24.04**, shape **VM.Standard.A1.Flex** with 2 OCPUs and 12 GB, that VCN's
+public subnet, a public IPv4 address, your `.pub` key. Continue with step 1.6 and section 2.
+
 ## 2. Set up the server (10 minutes)
 
 ```
-ssh -i "C:\Users\<you>\.ssh\oracle_hookrelay" ubuntu@<public-ip>
+ssh -i "C:\Users\<you>\.ssh\hookrelay" ubuntu@<public-ip>
 git clone https://github.com/syedsaab1303/hookrelay.git
 cd hookrelay
 bash scripts/deploy/setup-server.sh
 exit
 ```
 
-`setup-server.sh` opens ports 80 and 443 in the server's own firewall (Oracle's Ubuntu images reject
-everything but SSH there, on top of the security list), installs Docker Engine and the Compose plugin
-from Docker's repository, and lets your user run docker. Log in again so that applies.
+`setup-server.sh` opens ports 80 and 443 in the server's own firewall where that firewall rejects
+them (Oracle's Ubuntu images allow only SSH there, on top of the security list; AWS images have no
+such rules, the security group decides), adds a 2 GB swap file when the server has less than 6 GB
+of memory, installs Docker Engine and the Compose plugin from Docker's repository, and lets your
+user run docker. Log in again so that applies.
 
 ## 3. Configure and start (10-15 minutes, mostly the first build)
 
 ```
-ssh -i "C:\Users\<you>\.ssh\oracle_hookrelay" ubuntu@<public-ip>
+ssh -i "C:\Users\<you>\.ssh\hookrelay" ubuntu@<public-ip>
 cd hookrelay
 bash scripts/deploy/init-env.sh hookrelay-demo.duckdns.org
 bash scripts/deploy/prod.sh up -d --build
@@ -80,8 +113,8 @@ bash scripts/deploy/prod.sh ps
 - `init-env.sh` writes `.env.prod` with fresh random secrets (readable by you only, ignored by git).
   **Copy it somewhere safe:** without its `SECRET_ENC_KEY` the stored signing secrets cannot be
   decrypted. It refuses to overwrite an existing file.
-- The first build takes a few minutes on ARM. `ps` should show `migrate` and `kafka-init` exited (0)
-  and the others running; `api` becomes `healthy`.
+- The first build takes a few minutes. `ps` should show `migrate` and `kafka-init` exited (0) and
+  the others running; `api` becomes `healthy`.
 - Caddy asks Let's Encrypt for a certificate as soon as the domain points here and port 80 is open.
 
 ## 4. Demo data
@@ -112,7 +145,7 @@ the server's 127.0.0.1 only. Open a tunnel, then use http://127.0.0.1:4000 and h
 in your browser:
 
 ```
-ssh -i "C:\Users\<you>\.ssh\oracle_hookrelay" -L 4000:127.0.0.1:4000 -L 9090:127.0.0.1:9090 ubuntu@<public-ip>
+ssh -i "C:\Users\<you>\.ssh\hookrelay" -L 4000:127.0.0.1:4000 -L 9090:127.0.0.1:9090 ubuntu@<public-ip>
 ```
 
 ## 7. Day to day
@@ -135,7 +168,9 @@ reconciler rebuilds lost messages and retry schedules from it.
 
 | Symptom                        | Likely cause                                                   | Fix                                        |
 | ------------------------------ | -------------------------------------------------------------- | ------------------------------------------ |
-| The site does not open at all  | security list without 80/443, or the server firewall           | step 1.5; rerun `setup-server.sh`          |
+| The site does not open at all  | security group (AWS) or security list (Oracle) without 80/443  | step 1.5 or 1b; rerun `setup-server.sh`    |
+| `ssh` times out                | your IP changed; the SSH rule allows only "My IP"              | edit the rule for 22 → My IP               |
+| The site broke after a restart | stopped and started: the public IP changed                     | new IP into DuckDNS (step 1.6)             |
 | No padlock, certificate errors | the domain does not point to this IP yet, or port 80 is closed | `nslookup <domain>`; `prod.sh logs caddy`  |
 | `api` never healthy            | migrations failed or Kafka still starting                      | `prod.sh logs migrate`, `prod.sh logs api` |
 | Deliveries stay `pending`      | worker not running                                             | `prod.sh logs worker`                      |
@@ -150,5 +185,6 @@ reconciler rebuilds lost messages and retry schedules from it.
 - The SSRF guard stays on; only the internal host `mock-receiver` may be reached over http and a
   private address (`SSRF_DEV_ALLOW_HOSTS`).
 - Secrets live only in `.env.prod` on the server. Never commit it or paste it anywhere.
-- Free-tier caveats: one server is a single point of failure, the provider may reclaim it, and there
-  is no automatic backup. Keep the demo video in the README as a link that always works.
+- Free-tier caveats: one server is a single point of failure, AWS's Free plan ends after 6 months or
+  when the credits run out (Oracle may reclaim idle instances), and there is no automatic backup.
+  Keep the demo video in the README as a link that always works.

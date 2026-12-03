@@ -892,6 +892,30 @@ direction`.
 - **Differently when:** real traffic: managed PostgreSQL with backups, a multi-broker Kafka, images
   built by CI into a registry and rolled out without downtime, alerts routed to a pager, more workers.
 
+### ADR-060: The demo server runs on AWS EC2, not Oracle Cloud
+
+- **Context:** from 2026-12-03 creating Oracle's Always Free A1 server failed for days with "Out of
+  capacity" (Mumbai has a single availability domain). AWS accounts opened since July 2025 start on
+  a Free plan: USD 100 in credits plus up to USD 100 for small activities, for at most 6 months, and
+  the card is never charged on that plan (checked 2026-12-04).
+- **Choices:**
+  1. **c7i-flex.large** (2 vCPUs, 4 GB, x86-64) in Mumbai: of the free-tier types, only it and
+     m7i-flex.large (8 GB, dearer) have the 4 GB the stack needs with headroom; t3.small and t4g.small
+     (2 GB) would run Kafka, PostgreSQL, three Node services and a build in swap.
+  2. **Same stack, same scripts** as ADR-059. `setup-server.sh` now changes the server's own
+     firewall only where it rejects traffic (Oracle images); on AWS the security group is the
+     firewall, and installing `iptables-persistent` there would remove `ufw` (seen in a fresh Ubuntu
+     24.04 container). It adds 2 GB of swap below 6 GB of memory, because `up -d --build` builds new
+     images while the old stack still runs.
+  3. **A budget alert before the server**, excluding credits, so it tracks what the server uses.
+  4. **SSH only from the owner's IP**; 80 and 443 open to everyone, as before.
+- **Trade-offs:** not free for long: about USD 67 a month of credits (instance, public IPv4, disk), so
+  6 weeks to 3 months running day and night, then the account closes unless upgraded. The public IP
+  changes on stop/start (no Elastic IP, which costs the same and only matters for stopped servers).
+- **Differently when:** Oracle has capacity again (free with no end date: same scripts, step 1b of
+  DEPLOY.md), or the demo must stay up longer than the credits (a paid plan, or a smaller server
+  with a lighter stack).
+
 ## Open questions for the owner
 
 - None blocking.

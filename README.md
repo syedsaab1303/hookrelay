@@ -128,7 +128,7 @@ where another program can be listening (for example WSL's port relay), and conne
 A public demo runs the whole stack on one server with Docker Compose, behind Caddy (HTTPS): one
 backend image for the api, worker and mock receiver (`Dockerfile`, x86-64 and ARM64),
 `docker-compose.prod.yml`, and three scripts in `scripts/deploy/`. Only ports 80 and 443 are public.
-Step by step, including a free Oracle Cloud server: [docs/DEPLOY.md](docs/DEPLOY.md).
+Step by step, on AWS EC2 (Free plan credits) or Oracle Cloud: [docs/DEPLOY.md](docs/DEPLOY.md).
 
 ## Repository layout
 
