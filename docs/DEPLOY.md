@@ -180,13 +180,32 @@ After a reboot every service starts by itself (`restart: unless-stopped`). Logs 
 per service. Kafka and Redis keep no data on purpose: PostgreSQL is the source of truth, and the
 reconciler rebuilds lost messages and retry schedules from it.
 
+### Stop it at night to save credits (AWS)
+
+Stopped from 01:00 to 08:00 India time, the server costs about USD 2.03 a day instead of 2.84
+(c7i-flex.large in Sydney): about 28% less. Two parts, in this order:
+
+1. **On the server**, so the domain follows the new public IP after every start:
+   `bash scripts/deploy/setup-duckdns.sh hookrelay-demo` (asks for the DuckDNS token).
+2. **In AWS CloudShell** (Actions → Upload file → `scripts/deploy/aws-night-schedule.sh`):
+   `bash aws-night-schedule.sh on`. It makes two EventBridge Scheduler schedules and a role that may
+   only start and stop this instance. `status` shows them, `pause` keeps the server up (a late
+   interview), `off` removes them; the file's header shows how to set other hours.
+
+The live demo runs Monday to Saturday, 09:00 to midnight (about USD 11 a week):
+`STOP_CRON='0 0 * * ? *' START_CRON='0 9 ? * MON-SAT *' bash aws-night-schedule.sh on`. CloudShell
+refused to start there ("account verification is in progress"); the AWS CLI on a computer, after
+`aws login`, runs the same script.
+
+A server cannot start itself, which is why the schedule lives in AWS and not in the server's cron.
+
 ## 8. Troubleshooting
 
 | Symptom                        | Likely cause                                                   | Fix                                        |
 | ------------------------------ | -------------------------------------------------------------- | ------------------------------------------ |
 | The site does not open at all  | security group (AWS) or security list (Oracle) without 80/443  | step 1.5 or 1b; rerun `setup-server.sh`    |
 | `ssh` times out                | your IP changed; the SSH rule allows only "My IP"              | edit the rule for 22 → My IP               |
-| The site broke after a restart | stopped and started: the public IP changed                     | new IP into DuckDNS (step 1.6)             |
+| The site broke after a restart | stopped and started: the public IP changed                     | `setup-duckdns.sh` (section 7)             |
 | No padlock, certificate errors | the domain does not point to this IP yet, or port 80 is closed | `nslookup <domain>`; `prod.sh logs caddy`  |
 | `api` never healthy            | migrations failed or Kafka still starting                      | `prod.sh logs migrate`, `prod.sh logs api` |
 | Deliveries stay `pending`      | worker not running                                             | `prod.sh logs worker`                      |
