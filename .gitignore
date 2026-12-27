@@ -25,3 +25,5 @@ evals/results/
 
 # Load test outputs (summaries go to docs/PERF.md)
 loadtest/results/
+
+docs/INTERVIEW_NOTES.md
